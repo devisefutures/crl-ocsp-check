@@ -1,0 +1,456 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Devise Futures, Lda.
+# Author: José Miranda
+"""Generate out/report.html: a self-contained report (no dependencies, no network) of the CRL <-> OCSP check.
+
+Called by the CLI with the list of per-CA results. SVG charts with tooltips, collapsible sections
+(<details>), sortable/filterable tables and CSV export. Colours: validated categorical palette
+(blue/orange) and the "critical" status red for serious cases (always with icon and text); light and dark mode.
+
+Source strings are English; Portuguese is provided by ``pt_report.PT`` (see ``i18n``).
+The CLI must use the same English labels as keys of ``hist`` (``HIST_BINS``) and ``tbuckets`` (``BUCKETS``).
+"""
+from __future__ import annotations
+
+import datetime as dt
+import html
+import math
+import re
+from pathlib import Path
+
+from .i18n import _, get_lang
+
+E = html.escape
+HIST_BINS = ["OCSP earlier", "0 s", "1 s", "2 s", "3–10 s", "11–60 s", "1–10 min", "10–60 min", "over 1 h"]
+BUCKETS = ["up to 2 s", "3–10 s", "11–60 s", "1–10 min", "10–60 min", "over 1 h"]
+
+CSS = """
+:root{color-scheme:light;--bg:#fafafa;--surface:#fff;--ink:#191919;--ink2:#666;--grid:#e6e6e6;--line:#d0d0d0;
+--s1:#257de0;--s2:#f47230;--s3:#6a4ce2;--crit:#dc3c3d;--ok:#006c10;--warn:#8a5a00;--seq:#84b9f3;--chip:#f0f0f0}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#121212;--surface:#191919;
+--ink:#efefef;--ink2:#9c9c9c;--grid:#2c2c2c;--line:#3a3a3a;--s1:#338ced;--s2:#e76624;--s3:#9887ef;--crit:#eb6263;--ok:#0aac23;
+--warn:#fbb315;--seq:#1b64be;--chip:#262626}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#121212;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#2c2c2c;
+--line:#3a3a3a;--s1:#338ced;--s2:#e76624;--s3:#9887ef;--crit:#eb6263;--ok:#0aac23;--warn:#fbb315;--seq:#1b64be;--chip:#262626}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,
+"Segoe UI",Roboto,sans-serif}main{max-width:1120px;margin:0 auto;padding:24px 20px 80px}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:20px;margin:36px 0 10px;padding-top:8px;border-top:1px solid var(--line)}
+h3{font-size:16px;margin:22px 0 8px}p,li{max-width:80ch}.muted{color:var(--ink2)}.small{font-size:13px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:10px 0}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.kpi b{display:block;font-size:26px;line-height:1.2}.kpi span{color:var(--ink2);font-size:13px}
+.badge{display:inline-block;border-radius:999px;padding:1px 10px;font-size:12px;font-weight:600;background:var(--chip)}
+.b-crit{color:var(--crit);border:1px solid var(--crit)}.b-warn{color:var(--warn);border:1px solid var(--warn)}
+.b-ok{color:var(--ok);border:1px solid var(--ok)}.b-fact{background:var(--chip)}.b-int{color:var(--warn);border:1px solid var(--warn)}
+.b-tbc{color:var(--s2);border:1px solid var(--s2)}
+table{border-collapse:collapse;width:100%;font-size:13px}td,th{white-space:nowrap}th,td{padding:5px 8px;border-bottom:1px solid var(--grid);text-align:left;
+vertical-align:top}th{position:sticky;top:0;background:var(--surface);cursor:pointer;white-space:nowrap}
+th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}td.mono,.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px}
+.tw{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+details{margin:8px 0}summary{cursor:pointer;font-weight:600;padding:4px 0}details>.in{padding:6px 0 4px 2px}
+.tools{display:flex;gap:8px;margin:6px 0;flex-wrap:wrap}.tools input{padding:5px 8px;border:1px solid var(--line);
+border-radius:6px;background:var(--surface);color:var(--ink);min-width:240px}.tools button{padding:5px 10px;border:1px solid var(--line);
+border-radius:6px;background:var(--surface);color:var(--ink);cursor:pointer}
+svg{max-width:100%;height:auto;display:block}svg text{fill:var(--ink2);font-size:12px}svg .t1{fill:var(--ink)}
+svg .grid{stroke:var(--grid);stroke-width:1}svg .axis{stroke:var(--line);stroke-width:1}
+.pt{cursor:default}#tip{position:fixed;pointer-events:none;z-index:9;background:var(--surface);color:var(--ink);
+border:1px solid var(--line);border-radius:6px;padding:6px 9px;font-size:12px;box-shadow:0 2px 8px #0003;display:none;max-width:320px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin:4px 0}.legend i{display:inline-block;width:11px;height:11px;
+border-radius:3px;margin-right:5px;vertical-align:-1px}
+.warnbox{border-left:4px solid var(--crit);padding-left:12px}
+code{background:var(--chip);padding:1px 5px;border-radius:4px;font-size:12px}
+@media print{details{display:block}details>summary{display:none}details>.in{display:block}.tools{display:none}}
+"""
+
+JS = """
+const tip=document.getElementById('tip');
+document.addEventListener('mouseover',e=>{const t=e.target.closest('[data-tip]');if(!t){tip.style.display='none';return}
+tip.textContent=t.getAttribute('data-tip');tip.style.display='block'});
+document.addEventListener('mousemove',e=>{if(tip.style.display==='block'){tip.style.left=Math.min(e.clientX+14,innerWidth-340)+'px';
+tip.style.top=(e.clientY+14)+'px'}});
+function cellVal(td){const v=td.getAttribute('data-v')??td.textContent.trim();const n=parseFloat(v);return (!isNaN(n)&&/^[-+]?[0-9.]+$/.test(v))?n:v}
+document.querySelectorAll('table.sort').forEach(tb=>{
+ tb.querySelectorAll('th').forEach((th,i)=>th.addEventListener('click',()=>{
+  const body=tb.tBodies[0],rows=[...body.rows],dir=th.dataset.dir==='asc'?-1:1;th.dataset.dir=dir===1?'asc':'desc';
+  rows.sort((a,b)=>{const x=cellVal(a.cells[i]),y=cellVal(b.cells[i]);return (x>y?1:x<y?-1:0)*dir});rows.forEach(r=>body.appendChild(r))}))});
+document.querySelectorAll('input[data-for]').forEach(inp=>inp.addEventListener('input',()=>{
+ const q=inp.value.toLowerCase();document.querySelectorAll('#'+inp.dataset.for+' tbody tr').forEach(r=>{
+  r.style.display=r.textContent.toLowerCase().includes(q)?'':'none'})}));
+document.querySelectorAll('button[data-csv]').forEach(b=>b.addEventListener('click',()=>{
+ const t=document.getElementById(b.dataset.csv);const rows=[...t.rows].filter(r=>r.style.display!=='none');
+ const csv=rows.map(r=>[...r.cells].map(c=>'"'+c.textContent.trim().replace(/"/g,'""')+'"').join(',')).join('\\n');
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download=b.dataset.csv+'.csv';a.click()}));
+"""
+
+
+
+# ------------------------------------------------------------------ charts (SVG)
+def _nice_max(v: float) -> float:
+    return _axis(v)[0]
+
+
+def _axis(vmax: float) -> tuple[float, list[float]]:
+    """Axis top and ticks with a round step (1, 2, 2.5 or 5 x 10^k), at most 5 intervals."""
+    if vmax <= 0:
+        return 1.0, [0, 1.0]
+    p = 10 ** math.floor(math.log10(vmax / 5))
+    step = next(m * p for m in (1, 2, 2.5, 5, 10) if vmax / (m * p) <= 5.0001)
+    n = math.ceil(vmax / step - 1e-9)
+    return step * n, [step * k for k in range(n + 1)]
+
+
+def svg_hbars(items: list[tuple[str, float, str, str]], width: int = 720) -> str:
+    """items: (label, value, css colour, tooltip). Horizontal bars with the value at the end."""
+    if not items:
+        return ""
+    lab_w, bar_h, gap = 190, 22, 6
+    h = len(items) * (bar_h + gap) + 10
+    vmax = max(v for _l, v, _c, _t in items) or 1
+    plot = width - lab_w - 70
+    out = [f'<svg viewBox="0 0 {width} {h}" role="img">']
+    for i, (lab, v, col, tp) in enumerate(items):
+        y = 4 + i * (bar_h + gap)
+        w = max(2, plot * v / vmax) if v else 0
+        out.append(f'<text x="{lab_w - 8}" y="{y + 15}" text-anchor="end" class="t1">{E(lab)}</text>')
+        if v:
+            out.append(f'<rect class="pt" x="{lab_w}" y="{y}" width="{w:.1f}" height="{bar_h}" rx="3" fill="{col}" '
+                       f'data-tip="{E(tp)}"/>')
+        out.append(f'<text x="{lab_w + w + 6}" y="{y + 15}">{v:,.0f}</text>')
+    out.append("</svg>")
+    return "".join(out)
+
+
+def svg_vbars(labels: list[str], values: list[float], color: str, *, log: bool = False, fmt: str = "{:,.0f}",
+              height: int = 230, width: int = 760, tips: list[str] | None = None) -> str:
+    n = len(labels)
+    if not n:
+        return ""
+    ml, mb, mt = 52, 46, 16
+    pw, ph = width - ml - 12, height - mb - mt
+    vmax = max(values) or 1
+    if log:
+        top = math.ceil(math.log10(1 + vmax))
+        scale = lambda v: ph * math.log10(1 + v) / max(1, top)
+        ticks = [(10 ** k, f"{10 ** k:,}") for k in range(0, top + 1)]
+    else:
+        top, tv_ = _axis(vmax)
+        scale = lambda v: ph * v / top
+        ticks = [(t, fmt.format(t)) for t in tv_]
+    out = [f'<svg viewBox="0 0 {width} {height}" role="img">']
+    for tv, tl in ticks:
+        y = mt + ph - scale(tv)
+        out.append(f'<line class="grid" x1="{ml}" x2="{width - 8}" y1="{y:.1f}" y2="{y:.1f}"/>'
+                   f'<text x="{ml - 6}" y="{y + 4:.1f}" text-anchor="end">{tl}</text>')
+    out.append(f'<line class="axis" x1="{ml}" x2="{width - 8}" y1="{mt + ph}" y2="{mt + ph}"/>')
+    slot = pw / n
+    bw = min(46, slot * 0.7)
+    for i, (lab, v) in enumerate(zip(labels, values)):
+        x = ml + i * slot + (slot - bw) / 2
+        h = scale(v)
+        y = mt + ph - h
+        tp = (tips[i] if tips else f"{lab}: {fmt.format(v)}")
+        out.append(f'<rect class="pt" x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{max(h, 0):.1f}" rx="3" '
+                   f'fill="{color}" data-tip="{E(tp)}"/>')
+        if v:
+            out.append(f'<text x="{x + bw / 2:.1f}" y="{y - 4:.1f}" text-anchor="middle" class="t1">{fmt.format(v)}</text>')
+        rot = n > 9
+        lx, ly = x + bw / 2, mt + ph + 16
+        out.append(f'<text x="{lx:.1f}" y="{ly}" text-anchor="{"end" if rot else "middle"}" '
+                   + (f'transform="rotate(-40 {lx:.1f} {ly})"' if rot else "") + f'>{E(lab)}</text>')
+    out.append("</svg>")
+    return "".join(out)
+
+
+def _parse_t(s: str) -> dt.datetime:
+    return dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ")
+
+
+def svg_timeline(points: list[dict], width: int = 900) -> str:
+    """Timeline: each point is a discrepancy. Lanes: good / >10 min / 1–10 min / 11–60 s."""
+    if not points:
+        return ""
+    lanes = [(_("good in OCSP"), "good"), (_("over 10 min"), "l3"), ("1–10 min", "l2"), ("11–60 s", "l1")]
+    ml, mt, lane_h = 130, 14, 34
+    h = mt + lane_h * len(lanes) + 38
+    ts = [_parse_t(p["t"]) for p in points]
+    t0, t1 = min(ts), max(ts)
+    span = max((t1 - t0).total_seconds(), 1)
+    pw = width - ml - 20
+    out = [f'<svg viewBox="0 0 {width} {h}" role="img">']
+    for i, (lab, _k) in enumerate(lanes):
+        y = mt + i * lane_h + lane_h / 2
+        out.append(f'<line class="grid" x1="{ml}" x2="{width - 10}" y1="{y}" y2="{y}"/>'
+                   f'<text x="{ml - 8}" y="{y + 4}" text-anchor="end" class="t1">{lab}</text>')
+    # axis: months
+    m = dt.datetime(t0.year, t0.month, 1)
+    while m <= t1 + dt.timedelta(days=31):
+        x = ml + pw * (m - t0).total_seconds() / span
+        if ml <= x <= ml + pw:
+            out.append(f'<line class="grid" x1="{x:.1f}" x2="{x:.1f}" y1="{mt}" y2="{mt + lane_h * len(lanes)}"/>'
+                       f'<text x="{x:.1f}" y="{mt + lane_h * len(lanes) + 16}" text-anchor="middle">{m:%Y-%m}</text>')
+        m = dt.datetime(m.year + (m.month == 12), m.month % 12 + 1, 1)
+    for p, t in zip(points, ts):
+        li = [k for _l, k in lanes].index(p["lane"])
+        x = ml + pw * (t - t0).total_seconds() / span
+        y = mt + li * lane_h + lane_h / 2
+        tip = p["tip"]
+        if p["lane"] == "good":  # red diamond (shape + colour)
+            out.append(f'<g class="pt" data-tip="{E(tip)}"><circle cx="{x:.1f}" cy="{y}" r="11" fill="transparent"/>'
+                       f'<path d="M{x:.1f} {y - 6}l6 6-6 6-6-6z" fill="var(--crit)" stroke="var(--surface)" stroke-width="2"/></g>')
+        else:
+            out.append(f'<g class="pt" data-tip="{E(tip)}"><circle cx="{x:.1f}" cy="{y}" r="10" fill="transparent"/>'
+                       f'<circle cx="{x:.1f}" cy="{y}" r="4.5" fill="var(--s3)" stroke="var(--surface)" stroke-width="2"/></g>')
+    out.append("</svg>")
+    return "".join(out)
+
+
+# ------------------------------------------------------------------ tables
+def table(tid: str, headers: list[tuple[str, bool]], rows: list[list], search: bool = True, csv: bool = True) -> str:
+    """headers: (text, numeric). rows: cells (str or (str, data-v))."""
+    th = "".join(f'<th class="{"num" if num else ""}">{E(h)}</th>' for h, num in headers)
+    body = []
+    for r in rows:
+        tds = []
+        for (h, num), c in zip(headers, r):
+            v, dv = (c if isinstance(c, tuple) else (c, None))
+            cls = ("num " if num else "") + ("mono" if str(v).startswith("`") else "")
+            txt = E(str(v).strip("`"))
+            tds.append(f'<td class="{cls.strip()}"' + (f' data-v="{E(str(dv))}"' if dv is not None else "") + f">{txt}</td>")
+        body.append("<tr>" + "".join(tds) + "</tr>")
+    tools = ""
+    if search or csv:
+        tools = '<div class="tools">' + (f'<input data-for="{tid}" placeholder="{E(_("Filter…"))}" aria-label="{E(_("Filter table"))}">' if search else "") \
+            + (f'<button data-csv="{tid}">{E(_("Export CSV"))}</button>' if csv else "") + "</div>"
+    return f'{tools}<div class="tw"><table class="sort" id="{tid}"><thead><tr>{th}</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
+
+
+def data_table(tid: str, headers, rows) -> str:
+    return f'<details><summary>{_("View chart data")}</summary><div class="in">{table(tid, headers, rows, False, True)}</div></details>'
+
+
+def badge(kind: str) -> str:
+    """Evidence badge: fact / interpretation / tbc (to be confirmed)."""
+    cls, label = {"fact": ("b-fact", _("Fact")), "int": ("b-int", _("Interpretation")),
+                  "tbc": ("b-tbc", _("To be confirmed"))}[kind]
+    return f'<span class="badge {cls}">{label}</span>'
+
+
+def b(text: str) -> str:
+    return f"<b>{text}</b>"
+
+
+# ------------------------------------------------------------------ report
+def ca_status(r: dict) -> tuple[str, str]:
+    if r.get("fatal"):
+        return "b-crit", _("⚠ Error")
+    c = r["counts"]
+    grave = sum(v for k, v in c.items() if k not in ("ok", "revocation_time_mismatch", "revocation_reason_mismatch"))
+    if grave:
+        return "b-crit", _("⚠ Serious")
+    if any(k != "ok" for k in c):
+        return "b-warn", _("△ Differences")
+    return "b-ok", "✓ OK"
+
+
+def section_ca(r: dict, tol: float, idx: int) -> str:
+    name = r["name"]
+    cls, lab = ca_status(r)
+    parts = [f'<h2 id="ca-{E(name)}">{E(name)} <span class="badge {cls}">{lab}</span></h2>']
+    if r.get("fatal"):
+        return parts[0] + f'<div class="card warnbox">{_("Error: {msg}", msg=E(r["fatal"]))}</div>'
+    c = r["counts"]
+    bad_rows = r["rows"]
+    n_good = sum(1 for x in bad_rows if "ocsp_good" in x["problems"])
+    n_time = c.get("revocation_time_mismatch", 0)
+    parts.append('<div class="kpis">'
+                 f'<div class="card kpi"><b>{r["checked"]:,}</b><span>{_("serials tested (of {total} in the CRL)", total=f"{r['total']:,}")}</span></div>'
+                 f'<div class="card kpi"><b>{c.get("ok", 0):,}</b><span>{_("OK ({pct}%)", pct=f"{100 * c.get('ok', 0) / max(1, r['checked']):.2f}")}</span></div>'
+                 f'<div class="card kpi"><b style="color:var(--crit)">⚠ {n_good:,}</b><span>{_("revoked in the CRL but “good” in OCSP")}</span></div>'
+                 f'<div class="card kpi"><b style="color:var(--s3)">{n_time:,}</b><span>{_("date differences &gt; {tol:g} s", tol=tol)}</span></div></div>')
+
+    # chart: histogram of the differences (all revoked), log scale
+    hist = r["hist"]
+    vals = [hist.get(k, 0) for k in HIST_BINS]
+    labels = [_(k) for k in HIST_BINS]
+    parts.append(f"<h3>{_('Revocation date difference (OCSP − CRL), all revoked serials')}</h3>"
+                 f'<p class="muted small">{_("Logarithmic scale: most coincide (0 s); the bars on the right are the differences to investigate.")}</p>')
+    parts.append(svg_vbars(labels, vals, "var(--s1)", log=True, height=240))
+    parts.append(data_table(f"h{idx}", [(_("Difference"), False), (_("Serials"), True)], [[lb, f"{v}"] for lb, v in zip(labels, vals)]))
+
+    # by month
+    months = sorted(r["monthly"])
+    if months:
+        tot = [r["monthly"][m][0] for m in months]
+        pct = [100 * r["monthly"][m][1] / r["monthly"][m][0] for m in months]
+        parts.append(f"<h3>{_('By month of revocation')}</h3><p class=\"muted small\">{_('Revoked in each month (top) and % with any discrepancy (bottom).')}</p>")
+        parts.append(svg_vbars(months, tot, "var(--s1)", height=210))
+        parts.append(svg_vbars(months, pct, "var(--s3)", fmt="{:.1f}%", height=210,
+                               tips=[_("{m}: {bad} of {tot} with discrepancy ({p:.1f}%)", m=m, bad=r["monthly"][m][1], tot=r["monthly"][m][0], p=p)
+                                     for m, p in zip(months, pct)]))
+        parts.append(data_table(f"m{idx}", [(_("Month"), False), (_("Revoked"), True), (_("With discrepancy"), True), ("%", True)],
+                                [[m, f"{r['monthly'][m][0]}", f"{r['monthly'][m][1]}", f"{p:.2f}"] for m, p in zip(months, pct)]))
+
+    # timeline
+    pts = []
+    for x in bad_rows:
+        if "ocsp_good" in x["problems"]:
+            pts.append({"t": x["crl_revocation_time"], "lane": "good",
+                        "tip": _("{serial} · revoked {t} · OCSP: good", serial=x["serial_hex"], t=x["crl_revocation_time"])})
+        elif x["time_diff_s"] != "" and abs(int(x["time_diff_s"])) > 10:
+            d = abs(int(x["time_diff_s"]))
+            lane = "l3" if d > 600 else "l2" if d > 60 else "l1"
+            pts.append({"t": x["crl_revocation_time"], "lane": lane,
+                        "tip": _("{serial} · CRL {crl} · OCSP {ocsp} · {d:+d} s", serial=x["serial_hex"], crl=x["crl_revocation_time"],
+                                 ocsp=x["ocsp_revocation_time"], d=int(x["time_diff_s"]))})
+    if pts:
+        parts.append(f"<h3>{_('Timeline of the most relevant cases')}</h3>"
+                     f'<p class="muted small">{_("Each point is a serial, at its CRL revocation date. Red diamond = “good” in OCSP; violet circle = date difference above 10 s. Clusters indicate days with problems.")}</p>')
+        parts.append(f'<div class="legend"><span><i style="background:var(--crit);transform:rotate(45deg)"></i>{_("⚠ good in OCSP")}</span>'
+                     f'<span><i style="background:var(--s3);border-radius:50%"></i>{_("date difference &gt; 10 s")}</span></div>')
+        parts.append(svg_timeline(pts))
+        # per-day aggregates
+        byday: dict[str, list[int]] = {}
+        for p_ in pts:
+            d = byday.setdefault(p_["t"][:10], [0, 0])
+            d[0 if p_["lane"] == "good" else 1] += 1
+        days = sorted(byday, key=lambda k: -(byday[k][0] * 100 + byday[k][1]))[:15]
+        parts.append(f'<details><summary>{_("Days with most cases (top {n})", n=len(days))}</summary><div class="in">'
+                     + table(f"d{idx}", [(_("Day"), False), ("good", True), (_("Date diff. > 10 s"), True)],
+                             [[d, f"{byday[d][0]}", f"{byday[d][1]}"] for d in days], False, False) + "</div></details>")
+
+    # serious findings
+    serious = [x for x in bad_rows if x["problems"] != "revocation_time_mismatch"]
+    if serious:
+        parts.append(f'<h3>{_("⚠ Revoked in the CRL but not as “revoked” in OCSP ({n})", n=len(serious))}</h3>'
+                     f'<div class="card warnbox">{badge("fact")} '
+                     + _("These serials are listed in the CRL as revoked and the OCSP responder does not return them as revoked.")
+                     + f'<br>{badge("tbc")} '
+                     + _("Cause (for example, delay or failure in propagating the revocation to OCSP) and whether it has already been fixed: only the issuing entity can confirm.")
+                     + "</div>")
+        parts.append(table(f"g{idx}", [(_("Serial (hex)"), False), (_("Problem"), False), (_("Revoked in CRL"), False), (_("Reason"), False),
+                                       ("OCSP", False), (_("Detail"), False)],
+                           [[f"`{x['serial_hex']}", x["problems"], x["crl_revocation_time"], x["crl_reason"], x["ocsp_status"], x["detail"]]
+                            for x in sorted(serious, key=lambda x: x["crl_revocation_time"])]))
+
+    # date differences
+    tdiffs = [x for x in bad_rows if x["time_diff_s"] != "" and "revocation_time_mismatch" in x["problems"]]
+    if tdiffs:
+        parts.append(f"<h3>{_('Revocation date differences above {tol:g} s ({n})', tol=tol, n=len(tdiffs))}</h3>"
+                     f'<div class="card">{badge("fact")} '
+                     + _("A positive sign = OCSP reports a later date than the CRL. Largest difference: {tmax:+d} s.", tmax=r["tmax"])
+                     + f"<br>{badge('int')} "
+                     + _("A delay of a few seconds is compatible with OCSP recording the time of processing and the CRL that of the request;")
+                     + f" {badge('tbc')} " + _("with the issuing entity.") + "</div>")
+        parts.append(table(f"b{idx}", [(_("Bucket"), False), (_("Serials"), True)], [[_(k), f"{r['tbuckets'][k]}"] for k in BUCKETS if k in r["tbuckets"]],
+                           False, False))
+        parts.append(f'<details><summary>{_("Full list ({n} serials, sortable)", n=len(tdiffs))}</summary><div class="in">'
+                     + table(f"t{idx}", [(_("Serial (hex)"), False), (_("Date in CRL"), False), (_("Date in OCSP"), False), (_("Difference (s)"), True)],
+                             [[f"`{x['serial_hex']}", x["crl_revocation_time"], x["ocsp_revocation_time"], (f"{int(x['time_diff_s']):+d}", x["time_diff_s"])]
+                              for x in sorted(tdiffs, key=lambda x: -abs(int(x["time_diff_s"])))]) + "</div></details>")
+
+    # technical information
+    info = "".join(f"<li>{E(i)}</li>" for i in r["info"]) + "".join(f"<li><b>{_('Warning:')}</b> {E(w)}</li>" for w in r["warnings"])
+    parts.append(f'<details><summary>{_("Technical details of {name}", name=E(name))}</summary><div class="in"><ul>'
+                 f'<li>{_("OCSP responder:")} <code>{E(str(r["ocsp_url"]))}</code></li>{info}</ul></div></details>')
+    return "".join(parts)
+
+
+def _crls_used(r: dict) -> str:
+    """Summarise the CRL info lines ("CRL <src>: <text> · thisUpdate <ts>") produced by the CLI."""
+    out = []
+    for i in r["info"]:
+        m = re.match(r"CRL .*?: (.*?) · thisUpdate (\S{16})", i)
+        if m:
+            out.append(f"{m.group(1)} ({m.group(2)})")
+    return "; ".join(out)
+
+
+def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
+    tol = meta["tolerance"]
+    tot_checked = sum(r["checked"] for r in results)
+    tot_ok = sum(r["counts"].get("ok", 0) for r in results)
+    tot_good = sum(1 for r in results for x in r["rows"] if "ocsp_good" in x["problems"])
+    tot_time = sum(r["counts"].get("revocation_time_mismatch", 0) for r in results)
+    lang = "pt-PT" if get_lang() == "pt" else "en"
+    title = _("CRL ↔ OCSP check")
+
+    h = [f'<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+         f"<title>{title}</title><style>{CSS}</style></head><body><main>",
+         f"<h1>{title}</h1>",
+         f'<p class="muted">{_("Generated on {started} · {program} · tolerance on revocation date: {tol:g} s", started=E(meta["started"]), program=E(meta["program"]), tol=tol)}'
+         + (f" · <b>{_('report regenerated from saved results (no new OCSP requests)')}</b>" if meta.get("report_only") else "") + "</p>"]
+
+    # 0. framing: how much was tested
+    h.append(f"<h2>{_('Test framing')}</h2>")
+    ncfg = meta.get("cas_configured") or len(results)
+    full = all(not r.get("partial") and r["checked"] >= r["total"] for r in results)
+    with_ts = all(r.get("ts_n", 0) >= r["checked"] for r in results)  # only if every record has a timestamp
+    ts0 = min((r["ts_min"] for r in results if r.get("ts_min")), default="") if with_ts else ""
+    ts1 = max((r["ts_max"] for r in results if r.get("ts_max")), default="") if with_ts else ""
+    h.append('<div class="card"><ul style="margin:0;padding-left:18px">'
+             f"<li>{b(_('CAs tested:'))} " + _("{n} of {ncfg} in the configuration ({names}).", n=len(results), ncfg=ncfg, names=", ".join(E(r["name"]) for r in results)) + "</li>"
+             f"<li>{b(_('Coverage:'))} "
+             + _("{checked} of {total} revoked serials in the CRLs ({pct}%) — ", checked=f"{tot_checked:,}", total=f"{sum(r['total'] for r in results):,}",
+                 pct=f"{100 * tot_checked / max(1, sum(r['total'] for r in results)):.1f}")
+             + (_("<b>complete</b> test of the base CRLs used") if full else _("<b>partial test (sample)</b>")) + ".</li>"
+             + (f"<li>{b(_('Execution period:'))} " + _("{a} to {b} (UTC).", a=E(ts0), b=E(ts1)) + "</li>" if ts0 else "")
+             + f"<li>{b(_('Report generated on:'))} {E(meta['started'])}"
+             + (" " + _("from already saved results (no new OCSP requests).") if meta.get("report_only") else ".") + "</li>"
+             f"<li>{b(_('Not covered:'))} "
+             + _("revocations after the issue of the CRLs listed below; certificates revoked only in OCSP (absent from the CRL); CAs not listed.")
+             + "</li></ul></div>")
+    rows0 = []
+    for r in results:
+        rows0.append([r["name"], f"{r['total']}", f"{r['checked']}",
+                      f"{100 * r['checked'] / max(1, r['total']):.1f}%", _crls_used(r) or "—"])
+    h.append(table("enq", [("CA", False), (_("In the CRL"), True), (_("Tested"), True), (_("Coverage"), True), (_("CRLs used (no. of serials; issued)"), False)],
+                   rows0, False, False))
+
+    # 1. executive summary
+    h.append(f"<h2>{_('Summary')}</h2>")
+    h.append('<div class="kpis">'
+             f'<div class="card kpi"><b>{tot_checked:,}</b><span>{_("serials tested in {n} CA(s)", n=len(results))}</span></div>'
+             f'<div class="card kpi"><b>{100 * tot_ok / max(1, tot_checked):.2f}%</b><span>{_("OK ({n})", n=f"{tot_ok:,}")}</span></div>'
+             f'<div class="card kpi"><b style="color:var(--crit)">⚠ {tot_good:,}</b><span>{_("revoked in the CRL but “good” in OCSP")}</span></div>'
+             f'<div class="card kpi"><b style="color:var(--s3)">{tot_time:,}</b><span>{_("date differences &gt; {tol:g} s", tol=tol)}</span></div></div>')
+    if tot_good:
+        h.append(f'<div class="card warnbox"><b>{_("⚠ Serious finding.")}</b> '
+                 + _("{n} serial(s) revoked in the CRL are reported as “good” by OCSP. See each CA's section.", n=tot_good) + "</div>")
+    rows = []
+    for r in results:
+        cls, lab = ca_status(r)
+        g = sum(1 for x in r["rows"] if "ocsp_good" in x["problems"])
+        rows.append([f"{r['name']}", f"{r['total']}", f"{r['checked']}", f"{r['counts'].get('ok', 0)}", f"{g}",
+                     f"{r['counts'].get('revocation_time_mismatch', 0)}", lab])
+    h.append(table("res", [("CA", False), (_("In the CRL"), True), (_("Tested"), True), ("OK", True), (_("good in OCSP"), True),
+                           (_("Date diff."), True), (_("Status"), False)], rows, False, True))
+    if len(results) > 1:
+        items = []
+        for r in results:
+            g = sum(1 for x in r["rows"] if "ocsp_good" in x["problems"])
+            nt = r["counts"].get("revocation_time_mismatch", 0)
+            items += [(_("{name} · date diff.", name=r["name"]), nt, "var(--s3)", _("{name}: {n} date differences", name=r["name"], n=nt)),
+                      (_("{name} · ⚠ good", name=r["name"]), g, "var(--crit)", _("{name}: {n} good in OCSP", name=r["name"], n=g))]
+        h.append(f"<h3>{_('Discrepancies by CA')}</h3>" + svg_hbars(items))
+
+    # 2. scope and method
+    h.append(f"<h2>{_('Scope and method')}</h2><details open><summary>{_('What was checked')}</summary><div class=\"in\"><ul>"
+             f"<li>{badge('fact')} "
+             + _("For each revoked serial in the base CRLs of each CA (partitions combined), the OCSP responder was asked for the certificate status (request by hash, RFC 6960). Expected: <code>revoked</code>, with the same date (tolerance {tol:g} s) and the same reason.", tol=tol)
+             + "</li><li>"
+             + _("The signature of the CRLs and of the OCSP responses was validated with the CA certificate; the validity periods (<code>nextUpdate</code>) and the <code>CertID</code> were also checked.")
+             + f"</li><li>{b(_('Limits:'))} "
+             + _("only serials present in the base CRLs used are tested; revocations after those CRLs were issued, and the reverse direction (revoked in OCSP and absent from the CRL), are not covered. Delta CRLs are only used if configured.")
+             + "</li></ul></div></details>")
+    h.append(f"<details><summary>{_('How to reproduce')}</summary><div class=\"in\"><code>{E(meta['command'])}</code></div></details>")
+
+    # 3. per CA
+    for i, r in enumerate(results):
+        h.append(section_ca(r, tol, i))
+
+    h.append('<p class="muted small" style="margin-top:40px">'
+             + _("Tool <code>crl-ocsp-check</code>. Interpretations marked “To be confirmed” are hypotheses, not conclusions.") + "</p>")
+    h.append(f'</main><div id="tip" role="tooltip"></div><script>{JS}</script></body></html>')
+    p = out_dir / "report.html"
+    p.write_text("".join(h), encoding="utf-8")
+    return p

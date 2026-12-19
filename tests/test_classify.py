@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Devise Futures, Lda.
+# Author: José Miranda
+from crl_ocsp_check import cli
+
+
+def entry(reason=None, t="2026-01-01T00:00:00Z"):
+    import datetime as dt
+    return {"serial": 1, "time": dt.datetime.strptime(t, "%Y-%m-%dT%H:%M:%SZ"), "reason": reason}
+
+
+def test_ok():
+    o = {"status": "revoked", "time": "2026-01-01T00:00:00Z", "reason": "unspecified"}
+    assert cli.classify(entry(), o) == []
+
+
+def test_good_and_unknown():
+    assert cli.classify(entry(), {"status": "good"}) == ["ocsp_good"]
+    assert cli.classify(entry(), {"status": "unknown"}) == ["ocsp_unknown"]
+
+
+def test_error_short_circuits():
+    assert cli.classify(entry(), {"status": "error", "error": "x"}) == ["ocsp_error"]
+
+
+def test_time_tolerance(monkeypatch):
+    o = {"status": "revoked", "time": "2026-01-01T00:00:01Z", "reason": "unspecified"}
+    monkeypatch.setattr(cli, "TIME_TOLERANCE", 1.0)
+    assert cli.classify(entry(), o) == []
+    monkeypatch.setattr(cli, "TIME_TOLERANCE", 0.0)
+    assert cli.classify(entry(), o) == ["revocation_time_mismatch"]
+
+
+def test_reason_mismatch():
+    o = {"status": "revoked", "time": "2026-01-01T00:00:00Z", "reason": "superseded"}
+    assert cli.classify(entry(), o) == ["revocation_reason_mismatch"]
+
+
+def test_buckets():
+    assert cli.bucket(2) == "up to 2 s"
+    assert cli.bucket(-30) == "11–60 s"
+    assert cli.bucket(7200) == "over 1 h"
+    assert cli.hist_bin(-5) == "OCSP earlier"

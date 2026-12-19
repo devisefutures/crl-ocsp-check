@@ -1,0 +1,17 @@
+# Example configuration. Relative paths are relative to this file.
+cas:
+  - name: example-ca
+    crl_url: http://crl.example.org/ca.crl        # or crl_file: ca.crl
+    issuer_cert: http://pki.example.org/ca.crt    # file or URL, PEM/DER
+    ocsp_url: http://ocsp.example.org             # responder URL
+    # Alternative to ocsp_url: a certificate issued by this CA, whose AIA (OCSP) is read.
+    # (The AIA of the CA's own certificate points to the parent CA's responder: not suitable.)
+    # sample_cert: sample-leaf.pem
+
+  # CA whose CRL is split into partitions (several base CRLs); delta CRLs are optional.
+  # - name: partitioned-ca
+  #   issuer_cert: partitioned-ca.pem
+  #   ocsp_url: http://ocsp.example.org
+  #   crls:
+  #     - {crl_url: http://crl.example.org/ca_p0001.crl}
+  #     - {crl_url: http://crl.example.org/ca_p0002.crl, delta_url: http://crl.example.org/ca_delta_p0002.crl}

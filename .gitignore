@@ -1,0 +1,38 @@
+# Local environments and outputs: never publish
+venv/
+.venv/
+runs/
+out/
+crl-ocsp-check-out/
+results-*.jsonl
+discrepancies.csv
+summary.md
+report.html
+rate-changes.log
+tor-circuits.log
+
+# Real configuration, certificates and keys (only config.example.yaml is published)
+config.yaml
+config.local.yaml
+*.pem
+*.crt
+*.cer
+*.der
+*.key
+*.crl
+!tests/data/*.pem
+
+# Python
+__pycache__/
+*.pyc
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.coverage
+
+# OS / sync
+.DS_Store
+.nextcloudsync.log
+*.conflict*
+.~lock.*
