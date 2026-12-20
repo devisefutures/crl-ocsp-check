@@ -151,4 +151,6 @@ PT: dict[str, str] = {
     "{k} serials with error": "{k} serials com erro",
     "Run crl-ocsp-check again with --resume (same command, same --out-dir) to retry them.": "Volta a correr o crl-ocsp-check com --resume (o mesmo comando, o mesmo --out-dir) para os repetir.",
     "The results already obtained are kept; the reports are regenerated at the end.": "Os resultados já obtidos são mantidos; os relatórios são regenerados no fim.",
+    "OCSP responses whose signature or responder certificate does not validate ({n})": "Respostas OCSP cuja assinatura ou certificado do responder não valida ({n})",
+    "Not checked: connection or responder errors ({n})": "Não verificados: erros de ligação ou do responder ({n})",
 }

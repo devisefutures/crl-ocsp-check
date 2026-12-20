@@ -933,17 +933,25 @@ def write_reports(results: list[dict], out_dir: Path, started: dt.datetime) -> N
                   "| " + _("Difference") + " | " + _("Serials") + " |", "|---|---:|"]
             L += [f"| {_(label)} | {r['tbuckets'][label]} |" for _lim, label in TIME_BUCKETS if label in r["tbuckets"]]
             L.append("")
-        serious = [x for x in r["rows"] if set(x["problems"].split(";")) - {"revocation_time_mismatch", "revocation_reason_mismatch", FUTURE, LATE}]
-        if serious:
-            L += ["", "### " + _("Revoked in the CRL but not as `revoked` in OCSP ({n})", n=len(serious)), "",
-                  "| " + " | ".join([_("Serial (hex)"), _("Problem"), _("Revoked in CRL"), _("CRL reason"),
-                                     _("OCSP"), _("Detail")]) + " |",
-                  "|---|---|---|---|---|---|"]
-            for x in sorted(serious, key=lambda x: x["crl_revocation_time"])[:500]:
+        def md_list(rows_: list[dict], head: str) -> None:
+            if not rows_:
+                return
+            L.extend(["", "### " + head, "",
+                      "| " + " | ".join([_("Serial (hex)"), _("Problem"), _("Revoked in CRL"), _("CRL reason"), _("OCSP"), _("Detail")]) + " |",
+                      "|---|---|---|---|---|---|"])
+            for x in sorted(rows_, key=lambda x: x["crl_revocation_time"])[:500]:
                 L.append(f"| `{x['serial_hex']}` | {x['problems']} | {x['crl_revocation_time']} | "
-                         f"{x['crl_reason']} | {x['ocsp_status']} | {x['detail']} |")
-            if len(serious) > 500:
-                L.append("\n" + _("(showing 500 of {n}; full list in discrepancies.csv)", n=len(serious)))
+                         f"{x['crl_reason']} | {x['ocsp_status']} | {str(x['detail']).replace('|', '/')} |")
+            if len(rows_) > 500:
+                L.append("\n" + _("(showing 500 of {n}; full list in discrepancies.csv)", n=len(rows_)))
+
+        has = lambda x, k: k in x["problems"].split(";")
+        st_rows = [x for x in r["rows"] if has(x, "ocsp_good") or has(x, "ocsp_unknown")]
+        md_list(st_rows, _("Revoked in the CRL but not as `revoked` in OCSP ({n})", n=len(st_rows)))
+        sg_rows = [x for x in r["rows"] if has(x, "ocsp_signature_invalid")]
+        md_list(sg_rows, _("OCSP responses whose signature or responder certificate does not validate ({n})", n=len(sg_rows)))
+        er_rows = [x for x in r["rows"] if has(x, "ocsp_error")]
+        md_list(er_rows, _("Not checked: connection or responder errors ({n})", n=len(er_rows)))
         tdiffs = [x for x in r["rows"] if x["time_diff_s"] != "" and "revocation_time_mismatch" in x["problems"]]
         if tdiffs:
             L += ["", "### " + _("Largest revocation time differences (OCSP − CRL)"), "",

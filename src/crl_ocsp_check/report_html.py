@@ -390,19 +390,32 @@ def section_ca(r: dict, tol: float, idx: int, ref: str = "") -> str:
                      + table(f"d{idx}", [(_("Day"), False), ("good", True), (_("Date diff. > 10 s"), True)],
                              [[d, (nf(byday[d][0]), byday[d][0]), (nf(byday[d][1]), byday[d][1])] for d in days], False, False) + "</div></details>")
 
-    # serious findings
-    serious = [x for x in bad_rows if set(x["problems"].split(";")) - {"revocation_time_mismatch", "revocation_reason_mismatch", "ocsp_future_revocation_time", "ocsp_revocation_over_24h"}]
-    if serious:
-        parts.append(f'<h3>{_("⚠ Revoked in the CRL but not as “revoked” in OCSP ({n})", n=len(serious))}</h3>'
-                     f'<div class="card warnbox">{badge("fact")} '
-                     + _("These serials are listed in the CRL as revoked and the OCSP responder does not return them as revoked.")
-                     + f'<br>{badge("tbc")} '
-                     + _("The cause is not determined by this tool (it only compares CRL and OCSP data); only the issuing entity can explain it.")
-                     + "</div>")
-        parts.append(table(f"g{idx}", [(_("Serial (hex)"), False), (_("Problem"), False), (_("Revoked in CRL"), False), (_("Reason"), False),
-                                       ("OCSP", False), (_("Detail"), False)],
-                           [[f"`{x['serial_hex']}", x["problems"], x["crl_revocation_time"], x["crl_reason"], x["ocsp_status"], x["detail"]]
-                            for x in sorted(serious, key=lambda x: x["crl_revocation_time"])]))
+    # serials by kind of problem (a serial may appear in more than one list)
+    def plist(tid: str, rows_: list[dict], head: str, note: str, nonote: str = "") -> None:
+        if not rows_:
+            return
+        parts.append(f'<h3>{head}</h3><div class="card warnbox">{badge("fact")} {note}'
+                     + (f'<br>{badge("tbc")} {nonote}' if nonote else "") + "</div>")
+        top = sorted(rows_, key=lambda x: x["crl_revocation_time"])[:MAX_LIST]
+        title = (_("Full list ({n} serials, sortable)", n=nf(len(rows_))) if len(top) == len(rows_) else
+                 _("First {k} of {n} serials, sortable (full list in discrepancies.csv)", k=nf(len(top)), n=nf(len(rows_))))
+        parts.append(f'<details open><summary>{title}</summary><div class="in">'
+                     + table(tid, [(_("Serial (hex)"), False), (_("Problem"), False), (_("Revoked in CRL"), False), (_("Reason"), False),
+                                   ("OCSP", False), (_("Detail"), False)],
+                             [[f"`{x['serial_hex']}", x["problems"], x["crl_revocation_time"], x["crl_reason"], x["ocsp_status"], x["detail"]] for x in top])
+                     + "</div></details>")
+
+    has = lambda x, k: k in x["problems"].split(";")
+    st_rows = [x for x in bad_rows if has(x, "ocsp_good") or has(x, "ocsp_unknown")]
+    plist(f"g{idx}", st_rows, _("⚠ Revoked in the CRL but not as “revoked” in OCSP ({n})", n=nf(len(st_rows))),
+          _("These serials are listed in the CRL as revoked and the OCSP responder does not return them as revoked."),
+          _("The cause is not determined by this tool (it only compares CRL and OCSP data); only the issuing entity can explain it."))
+    sg_rows = [x for x in bad_rows if has(x, "ocsp_signature_invalid")]
+    plist(f"s{idx}", sg_rows, _("⚠ OCSP responses whose signature or responder certificate does not validate ({n})", n=nf(len(sg_rows))),
+          _("For these serials OCSP answers, and the status, date and reason of the answer are compared with the CRL like the others; but the answer itself could not be validated (see the reason in the Detail column and the explanation at the start of the report)."))
+    er_rows = [x for x in bad_rows if has(x, "ocsp_error")]
+    plist(f"e{idx}", er_rows, _("⚠ Not checked: connection or responder errors ({n})", n=nf(len(er_rows))),
+          _("These serials were not checked because the OCSP request failed. Run crl-ocsp-check again with --resume to retry them."))
 
     # date differences
     tdiffs = [x for x in bad_rows if x["time_diff_s"] != "" and "revocation_time_mismatch" in x["problems"]]
@@ -559,10 +572,11 @@ def section_findings(results: list[dict]) -> str:
                  f'<div class="card warnbox">{badge("fact")} '
                  + _("{n} OCSP responses ({k} CA(s)) could not be validated: the signer is not the CA and its certificate is not issued directly by the CA that issued the certificate being checked.", n=nf(n_sig), k=len(sg)) + "</div>"
                  f'<details open><summary>{_("Why this is a serious error")}</summary><div class="in"><ul>'
-                 + li("fact", _("Requirement."), _("RFC 6960, 4.2.2.2: the issuer of a certificate must either sign the OCSP responses itself or explicitly designate that authority to another entity. The delegation is shown by id-kp-OCSPSigning in the responder certificate, which MUST be issued directly by the CA identified in the request. Relying parties MUST recognise a delegation certificate as issued by that CA only if it was signed by the same key as the certificate being checked. EN 319 411-1, OVR-6.6.3-01: the OCSP shall be as defined in RFC 6960."))
-                 + li("int", _("Why it is serious."), _("A relying party that validates the responder certificate cannot establish that the response comes from the CA or from an authorised responder, so it may reject the answer (and the revocation information) or treat the certificate status as unknown. A relying party that does not validate it accepts the response without that guarantee. Either way the revocation status service does not offer the assurance that EN 319 411-1 (CSS-6.3.10) expects."))
-                 + li("int", _("What it does not mean."), _("The content of these responses is not what is being questioned: the status, date and reason in them may coincide with the CRL, and are compared separately by this tool."))
-                 + li("tbc", _("Cause."), _("This tool does not determine it. Only the issuing entity can explain why the responder certificate is not issued by the CA concerned."))
+                 + li("fact", _("Requirement."), _("RFC 6960, 4.2.2.2: an OCSP response must be signed by the CA that issued the certificate, or by a responder that this same CA has authorised. The authorisation is a certificate, issued directly by that CA, for signing OCSP responses. EN 319 411-1, OVR-6.6.3-01: the OCSP must follow RFC 6960."))
+                 + li("int", _("In plain words."), _("An OCSP response is a signed answer to the question “is this certificate revoked?”. To trust it, whoever receives it must be able to check who signed it and that the CA concerned authorised that signer. Here the signer's authorisation was issued by a different CA, so that check cannot be completed. It is like a letter signed by someone whose authority was granted by another organisation."))
+                 + li("int", _("Why it is serious."), _("Software that carries out this check refuses the answer, or treats the certificate status as unknown, even if the answer is correct. Software that skips the check accepts the answer without proof of who sent it. In both cases the people who rely on the certificate do not get the reliable revocation information that the standard expects (EN 319 411-1, CSS-6.3.10)."))
+                 + li("int", _("What it does not mean."), _("It does not say that the status, date or reason in these responses are wrong: they are compared with the CRL separately, and may be identical. The problem is that the answer cannot be proved to come from an authorised source."))
+                 + li("tbc", _("Cause."), _("This tool does not determine it. Only the issuing entity can explain why the responder's certificate was not issued by the CA concerned."))
                  + "</ul>" + _src(["RFC 6960, 4.2.2.2", "EN 319 411-1 V1.5.1, OVR-6.6.3-01"]) + "</div></details>")
         rows = [[r["name"], (nf(r["checked"]), r["checked"]), (nf(r["sig"]), r["sig"]), _pct(r["sig"], r["checked"])] for r in results]
         h.append(f"<h4>{_('By CA')}</h4>" + table("sig-ca", [("CA", False), (_("Tested"), True), (_("Invalid signature"), True), ("%", True)], rows, False, True))
