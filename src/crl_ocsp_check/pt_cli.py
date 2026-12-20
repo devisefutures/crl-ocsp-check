@@ -113,7 +113,7 @@ PT: dict[str, str] = {
     "{label} is a delta CRL": "{label} é uma delta CRL",
     "{label} is not a delta CRL": "{label} não é uma delta CRL",
     "{n} serials repeated across partitions ({label})": "{n} serials repetidos entre partições ({label})",
-    "{rate:.1f} requests/s": "{rate:.1f} pedidos/s",
+    "{rate} requests/s": "{rate} pedidos/s",
     "~{h}h{m:02d}m left": "faltam ~{h}h{m:02d}m",
     # bucket / histogram labels (shared with the HTML report)
     "up to 2 s": "até 2 s",

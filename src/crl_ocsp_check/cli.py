@@ -41,7 +41,7 @@ from cryptography.x509 import ocsp
 from cryptography.x509.oid import AuthorityInformationAccessOID, ExtendedKeyUsageOID
 
 from . import __version__
-from .i18n import _, set_lang
+from .i18n import _, loc, set_lang
 
 warnings.filterwarnings("ignore", message="Attribute's length")  # CA names with CN > 64 chars
 USER_AGENT = f"crl-ocsp-check/{__version__}"
@@ -672,9 +672,9 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
         eta = (total_todo - n) / rate if rate else 0
         bad = {k: v for k, v in live.items() if k != "ok"}
         print(f"[{dt.datetime.now():%H:%M:%S}] {name}: {n + already}/{len(entries)} "
-              f"({100 * (n + already) / max(1, len(entries)):.1f}%) · OK {live.get('ok', 0)} · "
+              f"({loc(f'{100 * (n + already) / max(1, len(entries)):.1f}')}%) · OK {live.get('ok', 0)} · "
               + _("discrepancies {n}", n=sum(bad.values())) + (f" {bad}" if bad else "")
-              + " · " + _("{rate:.1f} requests/s", rate=rate)
+              + " · " + _("{rate} requests/s", rate=loc(f"{rate:.1f}"))
               + (_(" (limit {lim:g}/s, slowed down)", lim=limiter.rps) if throttle and limiter.rps < args.rps else "")
               + " · " + _("~{h}h{m:02d}m left", h=int(eta // 3600), m=int(eta % 3600 // 60)),
               flush=True)
@@ -889,6 +889,8 @@ def main(argv=None) -> int:
                     help=_("do not look up the exit IP location (IP only, via check.torproject.org)"))
     ap.add_argument("--rotate-every", type=int, default=50, help=_("requests per Tor circuit"))
     args = ap.parse_args(argv)
+    if args.report_only:  # never delete saved results when only regenerating reports
+        args.resume = True
 
     global ROTATOR, TIME_TOLERANCE
     try:  # macOS: low default limit (256); raise it to the maximum allowed

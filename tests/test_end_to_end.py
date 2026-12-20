@@ -40,7 +40,7 @@ def test_report_only_makes_no_requests(config, fake_http, tmp_path):
     out = tmp_path / "out"
     run(config, out)
     fake_http.calls.clear()
-    assert run(config, out, "--resume", "--report-only", "--time-tolerance", "0") == 1
+    assert run(config, out, "--report-only", "--time-tolerance", "0") == 1  # implies --resume
     assert fake_http.calls == []
     assert "3" in rows(out)  # +1 s is a discrepancy with tolerance 0
 
@@ -59,3 +59,11 @@ def test_html_report_generated(config, fake_http, tmp_path):
     assert cli.main([str(config), "--out-dir", str(out), "--rps", "0", "--quiet"]) == 1
     html = (out / "report.html").read_text()
     assert "<html" in html and "test-ca" in html
+
+
+def test_report_only_keeps_results(config, fake_http, tmp_path):
+    out = tmp_path / "out"
+    run(config, out)
+    before = (out / "results-test-ca.jsonl").read_text()
+    run(config, out, "--report-only")
+    assert (out / "results-test-ca.jsonl").read_text() == before

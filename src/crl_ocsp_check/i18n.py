@@ -30,3 +30,14 @@ def get_lang() -> str:
 def _(text: str, **kw) -> str:
     msg = _cat.get(text, text)
     return msg.format(**kw) if kw else msg
+
+
+def nf(v, dec: int = 0) -> str:
+    """Format a number for display: 1,234.5 (en) or 1 234,5 (pt-PT, non-breaking space)."""
+    s = f"{v:,.{dec}f}"
+    return s.translate({ord(","): "\u00a0", ord("."): ","}) if _lang == "pt" else s
+
+
+def loc(s: str) -> str:
+    """Localise the decimal separator of a string that is a plain number (pt-PT: comma)."""
+    return s.replace(".", ",") if _lang == "pt" else s

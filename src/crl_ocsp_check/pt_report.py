@@ -63,7 +63,7 @@ PT: dict[str, str] = {
     "{name}: {n} date differences": "{name}: {n} diferenças de data",
     "{name} · ⚠ good": "{name} · ⚠ good",
     "{name}: {n} good in OCSP": "{name}: {n} good no OCSP",
-    "{m}: {bad} of {tot} with discrepancy ({p:.1f}%)": "{m}: {bad} de {tot} com discrepância ({p:.1f}%)",
+    "{m}: {bad} of {tot} with discrepancy ({p}%)": "{m}: {bad} de {tot} com discrepância ({p}%)",
     "Month": "Mês",
     "Revoked": "Revogados",
     "With discrepancy": "Com discrepância",
@@ -117,4 +117,8 @@ PT: dict[str, str] = {
     "Execution period:": "Período da execução:",
     "Coverage:": "Cobertura:",
     "CAs tested:": "CAs testadas:",
+    "Largest {k} of {n} serials, sortable (full list in discrepancies.csv)":
+        "Maiores {k} de {n} serials, ordenável (lista completa em discrepancies.csv)",
+    "The timeline shows a uniform sample of {k} of {n} date-difference cases (all “good” cases are shown); the table below counts all of them.":
+        "A cronologia mostra uma amostra uniforme de {k} de {n} casos de diferença de data (todos os casos «good» são mostrados); a tabela abaixo conta todos.",
 }

@@ -18,7 +18,7 @@ import math
 import re
 from pathlib import Path
 
-from .i18n import _, get_lang
+from .i18n import _, get_lang, loc, nf
 
 E = html.escape
 HIST_BINS = ["OCSP earlier", "0 s", "1 s", "2 s", "3–10 s", "11–60 s", "1–10 min", "10–60 min", "over 1 h"]
@@ -131,7 +131,7 @@ def svg_vbars(labels: list[str], values: list[float], color: str, *, log: bool =
     if log:
         top = math.ceil(math.log10(1 + vmax))
         scale = lambda v: ph * math.log10(1 + v) / max(1, top)
-        ticks = [(10 ** k, f"{10 ** k:,}") for k in range(0, top + 1)]
+        ticks = [(10 ** k, f"{nf(10 ** k)}") for k in range(0, top + 1)]
     else:
         top, tv_ = _axis(vmax)
         scale = lambda v: ph * v / top
@@ -148,11 +148,11 @@ def svg_vbars(labels: list[str], values: list[float], color: str, *, log: bool =
         x = ml + i * slot + (slot - bw) / 2
         h = scale(v)
         y = mt + ph - h
-        tp = (tips[i] if tips else f"{lab}: {fmt.format(v)}")
+        tp = (tips[i] if tips else f"{lab}: {loc(fmt.format(v))}")
         out.append(f'<rect class="pt" x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{max(h, 0):.1f}" rx="3" '
                    f'fill="{color}" data-tip="{E(tp)}"/>')
         if v:
-            out.append(f'<text x="{x + bw / 2:.1f}" y="{y - 4:.1f}" text-anchor="middle" class="t1">{fmt.format(v)}</text>')
+            out.append(f'<text x="{x + bw / 2:.1f}" y="{y - 4:.1f}" text-anchor="middle" class="t1">{loc(fmt.format(v))}</text>')
         rot = n > 9
         lx, ly = x + bw / 2, mt + ph + 16
         out.append(f'<text x="{lx:.1f}" y="{ly}" text-anchor="{"end" if rot else "middle"}" '
@@ -205,6 +205,10 @@ def svg_timeline(points: list[dict], width: int = 900) -> str:
 
 
 # ------------------------------------------------------------------ tables
+MAX_TIMELINE = 3000  # max date-difference points drawn in the timeline
+MAX_LIST = 2000      # max rows in the date-difference table (the full list is in discrepancies.csv)
+
+
 def table(tid: str, headers: list[tuple[str, bool]], rows: list[list], search: bool = True, csv: bool = True) -> str:
     """headers: (text, numeric). rows: cells (str or (str, data-v))."""
     th = "".join(f'<th class="{"num" if num else ""}">{E(h)}</th>' for h, num in headers)
@@ -263,10 +267,10 @@ def section_ca(r: dict, tol: float, idx: int) -> str:
     n_good = sum(1 for x in bad_rows if "ocsp_good" in x["problems"])
     n_time = c.get("revocation_time_mismatch", 0)
     parts.append('<div class="kpis">'
-                 f'<div class="card kpi"><b>{r["checked"]:,}</b><span>{_("serials tested (of {total} in the CRL)", total=f"{r['total']:,}")}</span></div>'
-                 f'<div class="card kpi"><b>{c.get("ok", 0):,}</b><span>{_("OK ({pct}%)", pct=f"{100 * c.get('ok', 0) / max(1, r['checked']):.2f}")}</span></div>'
-                 f'<div class="card kpi"><b style="color:var(--crit)">⚠ {n_good:,}</b><span>{_("revoked in the CRL but “good” in OCSP")}</span></div>'
-                 f'<div class="card kpi"><b style="color:var(--s3)">{n_time:,}</b><span>{_("date differences &gt; {tol:g} s", tol=tol)}</span></div></div>')
+                 f'<div class="card kpi"><b>{nf(r["checked"])}</b><span>{_("serials tested (of {total} in the CRL)", total=f"{nf(r['total'])}")}</span></div>'
+                 f'<div class="card kpi"><b>{nf(c.get("ok", 0))}</b><span>{_("OK ({pct}%)", pct=nf(100 * c.get('ok', 0) / max(1, r['checked']), 2))}</span></div>'
+                 f'<div class="card kpi"><b style="color:var(--crit)">⚠ {nf(n_good)}</b><span>{_("revoked in the CRL but “good” in OCSP")}</span></div>'
+                 f'<div class="card kpi"><b style="color:var(--s3)">{nf(n_time)}</b><span>{_("date differences &gt; {tol:g} s", tol=tol)}</span></div></div>')
 
     # chart: histogram of the differences (all revoked), log scale
     hist = r["hist"]
@@ -285,34 +289,45 @@ def section_ca(r: dict, tol: float, idx: int) -> str:
         parts.append(f"<h3>{_('By month of revocation')}</h3><p class=\"muted small\">{_('Revoked in each month (top) and % with any discrepancy (bottom).')}</p>")
         parts.append(svg_vbars(months, tot, "var(--s1)", height=210))
         parts.append(svg_vbars(months, pct, "var(--s3)", fmt="{:.1f}%", height=210,
-                               tips=[_("{m}: {bad} of {tot} with discrepancy ({p:.1f}%)", m=m, bad=r["monthly"][m][1], tot=r["monthly"][m][0], p=p)
+                               tips=[_("{m}: {bad} of {tot} with discrepancy ({p}%)", m=m, bad=r["monthly"][m][1], tot=r["monthly"][m][0], p=nf(p, 1))
                                      for m, p in zip(months, pct)]))
         parts.append(data_table(f"m{idx}", [(_("Month"), False), (_("Revoked"), True), (_("With discrepancy"), True), ("%", True)],
-                                [[m, f"{r['monthly'][m][0]}", f"{r['monthly'][m][1]}", f"{p:.2f}"] for m, p in zip(months, pct)]))
+                                [[m, f"{r['monthly'][m][0]}", f"{r['monthly'][m][1]}", nf(p, 2)] for m, p in zip(months, pct)]))
 
     # timeline
+    good_rows = [x for x in bad_rows if "ocsp_good" in x["problems"]]
+    diff_rows = [x for x in bad_rows if "ocsp_good" not in x["problems"]
+                 and x["time_diff_s"] != "" and abs(int(x["time_diff_s"])) > 10]
+    n_diff_all = len(diff_rows)
+    if n_diff_all > MAX_TIMELINE:  # keep the report light: uniform sample over time
+        diff_rows.sort(key=lambda x: x["crl_revocation_time"])
+        diff_rows = diff_rows[::-(-n_diff_all // MAX_TIMELINE)]
     pts = []
-    for x in bad_rows:
-        if "ocsp_good" in x["problems"]:
-            pts.append({"t": x["crl_revocation_time"], "lane": "good",
-                        "tip": _("{serial} · revoked {t} · OCSP: good", serial=x["serial_hex"], t=x["crl_revocation_time"])})
-        elif x["time_diff_s"] != "" and abs(int(x["time_diff_s"])) > 10:
-            d = abs(int(x["time_diff_s"]))
-            lane = "l3" if d > 600 else "l2" if d > 60 else "l1"
-            pts.append({"t": x["crl_revocation_time"], "lane": lane,
-                        "tip": _("{serial} · CRL {crl} · OCSP {ocsp} · {d:+d} s", serial=x["serial_hex"], crl=x["crl_revocation_time"],
-                                 ocsp=x["ocsp_revocation_time"], d=int(x["time_diff_s"]))})
+    for x in good_rows:
+        pts.append({"t": x["crl_revocation_time"], "lane": "good",
+                    "tip": _("{serial} · revoked {t} · OCSP: good", serial=x["serial_hex"], t=x["crl_revocation_time"])})
+    for x in diff_rows:
+        d = abs(int(x["time_diff_s"]))
+        lane = "l3" if d > 600 else "l2" if d > 60 else "l1"
+        pts.append({"t": x["crl_revocation_time"], "lane": lane,
+                    "tip": _("{serial} · CRL {crl} · OCSP {ocsp} · {d:+d} s", serial=x["serial_hex"], crl=x["crl_revocation_time"],
+                             ocsp=x["ocsp_revocation_time"], d=int(x["time_diff_s"]))})
     if pts:
         parts.append(f"<h3>{_('Timeline of the most relevant cases')}</h3>"
                      f'<p class="muted small">{_("Each point is a serial, at its CRL revocation date. Red diamond = “good” in OCSP; violet circle = date difference above 10 s. Clusters indicate days with problems.")}</p>')
         parts.append(f'<div class="legend"><span><i style="background:var(--crit);transform:rotate(45deg)"></i>{_("⚠ good in OCSP")}</span>'
                      f'<span><i style="background:var(--s3);border-radius:50%"></i>{_("date difference &gt; 10 s")}</span></div>')
         parts.append(svg_timeline(pts))
-        # per-day aggregates
+        if len(diff_rows) < n_diff_all:
+            parts.append('<p class="muted small">' + _("The timeline shows a uniform sample of {k} of {n} date-difference cases "
+                         "(all “good” cases are shown); the table below counts all of them.", k=len(diff_rows), n=n_diff_all) + "</p>")
+        # per-day aggregates (all cases, not only the sampled ones)
         byday: dict[str, list[int]] = {}
-        for p_ in pts:
-            d = byday.setdefault(p_["t"][:10], [0, 0])
-            d[0 if p_["lane"] == "good" else 1] += 1
+        for x in good_rows:
+            byday.setdefault(x["crl_revocation_time"][:10], [0, 0])[0] += 1
+        for x in bad_rows:
+            if "ocsp_good" not in x["problems"] and x["time_diff_s"] != "" and abs(int(x["time_diff_s"])) > 10:
+                byday.setdefault(x["crl_revocation_time"][:10], [0, 0])[1] += 1
         days = sorted(byday, key=lambda k: -(byday[k][0] * 100 + byday[k][1]))[:15]
         parts.append(f'<details><summary>{_("Days with most cases (top {n})", n=len(days))}</summary><div class="in">'
                      + table(f"d{idx}", [(_("Day"), False), ("good", True), (_("Date diff. > 10 s"), True)],
@@ -343,10 +358,13 @@ def section_ca(r: dict, tol: float, idx: int) -> str:
                      + f" {badge('tbc')} " + _("with the issuing entity.") + "</div>")
         parts.append(table(f"b{idx}", [(_("Bucket"), False), (_("Serials"), True)], [[_(k), f"{r['tbuckets'][k]}"] for k in BUCKETS if k in r["tbuckets"]],
                            False, False))
-        parts.append(f'<details><summary>{_("Full list ({n} serials, sortable)", n=len(tdiffs))}</summary><div class="in">'
+        top = sorted(tdiffs, key=lambda x: -abs(int(x["time_diff_s"])))[:MAX_LIST]
+        title = (_("Full list ({n} serials, sortable)", n=len(tdiffs)) if len(top) == len(tdiffs) else
+                 _("Largest {k} of {n} serials, sortable (full list in discrepancies.csv)", k=len(top), n=len(tdiffs)))
+        parts.append(f'<details><summary>{title}</summary><div class="in">'
                      + table(f"t{idx}", [(_("Serial (hex)"), False), (_("Date in CRL"), False), (_("Date in OCSP"), False), (_("Difference (s)"), True)],
                              [[f"`{x['serial_hex']}", x["crl_revocation_time"], x["ocsp_revocation_time"], (f"{int(x['time_diff_s']):+d}", x["time_diff_s"])]
-                              for x in sorted(tdiffs, key=lambda x: -abs(int(x["time_diff_s"])))]) + "</div></details>")
+                              for x in top]) + "</div></details>")
 
     # technical information
     info = "".join(f"<li>{E(i)}</li>" for i in r["info"]) + "".join(f"<li><b>{_('Warning:')}</b> {E(w)}</li>" for w in r["warnings"])
@@ -390,8 +408,8 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
     h.append('<div class="card"><ul style="margin:0;padding-left:18px">'
              f"<li>{b(_('CAs tested:'))} " + _("{n} of {ncfg} in the configuration ({names}).", n=len(results), ncfg=ncfg, names=", ".join(E(r["name"]) for r in results)) + "</li>"
              f"<li>{b(_('Coverage:'))} "
-             + _("{checked} of {total} revoked serials in the CRLs ({pct}%) — ", checked=f"{tot_checked:,}", total=f"{sum(r['total'] for r in results):,}",
-                 pct=f"{100 * tot_checked / max(1, sum(r['total'] for r in results)):.1f}")
+             + _("{checked} of {total} revoked serials in the CRLs ({pct}%) — ", checked=f"{nf(tot_checked)}", total=f"{nf(sum(r['total'] for r in results))}",
+                 pct=nf(100 * tot_checked / max(1, sum(r['total'] for r in results)), 1))
              + (_("<b>complete</b> test of the base CRLs used") if full else _("<b>partial test (sample)</b>")) + ".</li>"
              + (f"<li>{b(_('Execution period:'))} " + _("{a} to {b} (UTC).", a=E(ts0), b=E(ts1)) + "</li>" if ts0 else "")
              + f"<li>{b(_('Report generated on:'))} {E(meta['started'])}"
@@ -402,17 +420,17 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
     rows0 = []
     for r in results:
         rows0.append([r["name"], f"{r['total']}", f"{r['checked']}",
-                      f"{100 * r['checked'] / max(1, r['total']):.1f}%", _crls_used(r) or "—"])
+                      nf(100 * r['checked'] / max(1, r['total']), 1) + "%", _crls_used(r) or "—"])
     h.append(table("enq", [("CA", False), (_("In the CRL"), True), (_("Tested"), True), (_("Coverage"), True), (_("CRLs used (no. of serials; issued)"), False)],
                    rows0, False, False))
 
     # 1. executive summary
     h.append(f"<h2>{_('Summary')}</h2>")
     h.append('<div class="kpis">'
-             f'<div class="card kpi"><b>{tot_checked:,}</b><span>{_("serials tested in {n} CA(s)", n=len(results))}</span></div>'
-             f'<div class="card kpi"><b>{100 * tot_ok / max(1, tot_checked):.2f}%</b><span>{_("OK ({n})", n=f"{tot_ok:,}")}</span></div>'
-             f'<div class="card kpi"><b style="color:var(--crit)">⚠ {tot_good:,}</b><span>{_("revoked in the CRL but “good” in OCSP")}</span></div>'
-             f'<div class="card kpi"><b style="color:var(--s3)">{tot_time:,}</b><span>{_("date differences &gt; {tol:g} s", tol=tol)}</span></div></div>')
+             f'<div class="card kpi"><b>{nf(tot_checked)}</b><span>{_("serials tested in {n} CA(s)", n=len(results))}</span></div>'
+             f'<div class="card kpi"><b>{nf(100 * tot_ok / max(1, tot_checked), 2)}%</b><span>{_("OK ({n})", n=f"{nf(tot_ok)}")}</span></div>'
+             f'<div class="card kpi"><b style="color:var(--crit)">⚠ {nf(tot_good)}</b><span>{_("revoked in the CRL but “good” in OCSP")}</span></div>'
+             f'<div class="card kpi"><b style="color:var(--s3)">{nf(tot_time)}</b><span>{_("date differences &gt; {tol:g} s", tol=tol)}</span></div></div>')
     if tot_good:
         h.append(f'<div class="card warnbox"><b>{_("⚠ Serious finding.")}</b> '
                  + _("{n} serial(s) revoked in the CRL are reported as “good” by OCSP. See each CA's section.", n=tot_good) + "</div>")
