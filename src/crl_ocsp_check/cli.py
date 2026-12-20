@@ -614,7 +614,7 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
            "counts": {}, "rows": [], "ocsp_url": None, "tbuckets": {}, "tmax": 0,
            "monthly": {}, "hist": {}, "per_min": {}, "partial": False, "future": 0, "future_max": "", "ocsp_revoked": 0,
            "future_by_ocsp_year": {}, "future_by_crl_year": {},
-           "status_by_crl_year": {}, "late": 0, "late_before": 0, "late_future": 0, "late_buckets": {}, "late_by_crl_year": {}, "late_max_s": 0, "ts_min": "", "ts_max": "", "ts_n": 0}
+           "status_by_crl_year": {}, "late": 0, "late_before": 0, "late_future": 0, "late_buckets": {}, "late_by_crl_year": {}, "late_max_s": 0, "sig": 0, "sig_by_crl_year": {}, "sig_reasons": {}, "ts_min": "", "ts_max": "", "ts_n": 0}
     try:
         issuer = load_cert(ca["issuer_cert"], base)
         revoked = collect_revoked(ca, issuer, load_base, res["warnings"], res["info"])
@@ -790,6 +790,12 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
         if "ocsp_good" in probs or "ocsp_unknown" in probs:
             y = iso(e["time"])[:4]
             res["status_by_crl_year"][y] = res["status_by_crl_year"].get(y, 0) + 1
+        if "ocsp_signature_invalid" in probs:
+            res["sig"] += 1
+            y = iso(e["time"])[:4]
+            res["sig_by_crl_year"][y] = res["sig_by_crl_year"].get(y, 0) + 1
+            why = str(o.get("sig_error") or "")
+            res["sig_reasons"][why] = res["sig_reasons"].get(why, 0) + 1
         if LATE in probs and td is not None:
             res["late"] += 1
             res["late_before"] += 1 if td < 0 else 0
@@ -893,6 +899,22 @@ def write_reports(results: list[dict], out_dir: Path, started: dt.datetime) -> N
     for _lim, label in LATE_BUCKETS:
         L.append(f"| {_(label)} | " + " | ".join(str(r["late_buckets"].get(label, 0)) for r in results) + " |")
     L += yr_table("late_by_crl_year", _("Year of the CRL revocation date"))
+    if any(r.get("sig") for r in results):
+        L += ["", "## " + _("SERIOUS ERROR: OCSP response whose signature or responder certificate does not validate"), "",
+              _("The OCSP response is not signed by the CA or by a responder certificate issued directly by it (RFC 6960, 4.2.2.2)."), "",
+              "| " + " | ".join([_("CA"), _("Tested"), _("Invalid signature"), "%"]) + " |", "|---|---:|---:|---:|"]
+        for r in results:
+            L.append(f"| {r['name']} | {r['checked']} | {r['sig']} | {pct(r['sig'], r['checked'])} |")
+        L += ["", "| " + " | ".join([_("CA"), _("Reason"), _("Serials")]) + " |", "|---|---|---:|"]
+        for r in results:
+            for why, n in sorted(r["sig_reasons"].items(), key=lambda kv: -kv[1]):
+                L.append(f"| {r['name']} | {why.replace('|', '/')} | {n} |")
+        L += yr_table("sig_by_crl_year", _("Year of the CRL revocation date"))
+    errs = [(r["name"], r["counts"].get("ocsp_error", 0) + r.get("untested", 0)) for r in results if r["counts"].get("ocsp_error", 0) + r.get("untested", 0)]
+    if errs:
+        L += ["", "## " + _("CONNECTION ERRORS: serials not checked"), "",
+              _("Some OCSP requests failed (connection or responder errors). These serials were not checked: run crl-ocsp-check again with --resume to retry them."), "",
+              "| " + " | ".join([_("CA"), _("Serials with error")]) + " |", "|---|---:|"] + [f"| {n} | {k} |" for n, k in errs]
     for r in results:
         L += ["", f"## {r['name']}", ""]
         if r["fatal"]:
@@ -1032,6 +1054,17 @@ def main(argv=None) -> int:
             "cas_configured": n_cas_cfg, "lang": known.lang})
         print(_("HTML report: {p}", p=out_dir / "report.html"), file=sys.stderr)
     print((out_dir / "summary.md").read_text())
+    errs = [(r["name"], r["counts"].get("ocsp_error", 0) + r.get("untested", 0)) for r in results if r["counts"].get("ocsp_error", 0) + r.get("untested", 0)]
+    if errs:
+        bold = "\033[1;31m" if sys.stdout.isatty() else ""
+        end = "\033[0m" if sys.stdout.isatty() else ""
+        bar = "=" * 78
+        print(f"\n{bold}{bar}\n" + _("⚠ CONNECTION ERRORS: {n} serials were NOT checked", n=sum(k for _n, k in errs))
+              + f"\n{bar}{end}")
+        for n, k in errs:
+            print(f"  {n}: " + _("{k} serials with error", k=k))
+        print(f"\n{bold}" + _("Run crl-ocsp-check again with --resume (same command, same --out-dir) to retry them.")
+              + f"{end}\n" + _("The results already obtained are kept; the reports are regenerated at the end.") + "\n")
     if any(r["fatal"] for r in results):
         return 2
     return 1 if any(r["rows"] for r in results) else 0

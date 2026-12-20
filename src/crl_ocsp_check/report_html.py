@@ -301,6 +301,7 @@ def section_ca(r: dict, tol: float, idx: int, ref: str = "") -> str:
                  f'<div class="card kpi"><b style="color:var(--crit)">⚠ {nf(n_good)}</b><span>{_("revoked in the CRL but “good” in OCSP")}</span></div>'
                  f'<div class="card kpi"><b style="color:var(--crit)">⚠ {nf(r.get("future", 0))}</b><span>{_("OCSP revocation date in the future")}</span></div>'
                  f'<div class="card kpi"><b style="color:var(--crit)">{nf(r.get("late", 0))}</b><span>{_("difference &gt; 24 h (lack of compliance)")}</span></div>'
+                 f'<div class="card kpi"><b style="color:var(--crit)">⚠ {nf(r.get("sig", 0))}</b><span>{_("OCSP signature / responder not valid")}</span></div>'
                  f'<div class="card kpi"><b style="color:var(--s3)">{nf(n_time)}</b><span>{_("date differences &gt; {tol:g} s", tol=tol)}</span></div></div>')
     if r.get("late"):
         parts.append(f'<div class="card warnbox">{badge("fact")} '
@@ -465,14 +466,16 @@ def section_findings(results: list[dict]) -> str:
     st = [r for r in results if r["counts"].get("ocsp_good", 0) + r["counts"].get("ocsp_unknown", 0)]
     fu = [r for r in results if r.get("future")]
     la = [r for r in results if r.get("late")]
-    if not (st or fu or la):
+    sg = [r for r in results if r.get("sig")]
+    if not (st or fu or la or sg):
         return ""
     li = lambda kind, head, text: f"<li>{badge(kind)} <b>{head}</b> {text}</li>"
     h = [f'<h2 id="findings">{_("Findings and their grounds")}</h2>',
-         f'<div class="card">{_("This report classifies the discrepancies between the CRL and OCSP in three kinds. The first two are serious errors; the third is a lack of compliance.")}'
+         f'<div class="card">{_("This report classifies the discrepancies between the CRL and OCSP in four kinds. Three are serious errors; one is a lack of compliance.")}'
          f"<ol><li>{_('<b>Serious error</b>: different status in the CRL and in OCSP.')}</li>"
          f"<li>{_('<b>Serious error</b>: revocation published in OCSP with a date in the future.')}</li>"
-         f"<li>{_('<b>Lack of compliance</b>: difference of more than 24 hours between the date published in the CRL and the revocation time in OCSP.')}</li></ol></div>"]
+         f"<li>{_('<b>Lack of compliance</b>: difference of more than 24 hours between the date published in the CRL and the revocation time in OCSP.')}</li>"
+         f"<li>{_('<b>Serious error</b>: OCSP response whose signature or responder certificate does not validate.')}</li></ol></div>"]
 
     # 1. status difference
     if st:
@@ -548,6 +551,24 @@ def section_findings(results: list[dict]) -> str:
         brow = [[_(label)] + [(nf(r["late_buckets"].get(label, 0)), r["late_buckets"].get(label, 0)) for r in results] for _lim, label in LATE_BUCKETS]
         h.append(f"<h4>{_('By size of the difference')}</h4>" + table("late-b", [(_("Difference"), False)] + [(r["name"], True) for r in results], brow, False, True))
         h.append(f"<h4>{_('By year of the CRL revocation date')}</h4>" + _year_table("late-y", results, "late_by_crl_year", _("Year")))
+
+    # 4. OCSP response not verifiable
+    if sg:
+        n_sig = sum(r["sig"] for r in sg)
+        h.append(f'<h3 id="f-sig">{_("4. Serious error: OCSP response whose signature or responder certificate does not validate")}</h3>'
+                 f'<div class="card warnbox">{badge("fact")} '
+                 + _("{n} OCSP responses ({k} CA(s)) could not be validated: the signer is not the CA and its certificate is not issued directly by the CA that issued the certificate being checked.", n=nf(n_sig), k=len(sg)) + "</div>"
+                 f'<details open><summary>{_("Why this is a serious error")}</summary><div class="in"><ul>'
+                 + li("fact", _("Requirement."), _("RFC 6960, 4.2.2.2: the issuer of a certificate must either sign the OCSP responses itself or explicitly designate that authority to another entity. The delegation is shown by id-kp-OCSPSigning in the responder certificate, which MUST be issued directly by the CA identified in the request. Relying parties MUST recognise a delegation certificate as issued by that CA only if it was signed by the same key as the certificate being checked. EN 319 411-1, OVR-6.6.3-01: the OCSP shall be as defined in RFC 6960."))
+                 + li("int", _("Why it is serious."), _("A relying party that validates the responder certificate cannot establish that the response comes from the CA or from an authorised responder, so it may reject the answer (and the revocation information) or treat the certificate status as unknown. A relying party that does not validate it accepts the response without that guarantee. Either way the revocation status service does not offer the assurance that EN 319 411-1 (CSS-6.3.10) expects."))
+                 + li("int", _("What it does not mean."), _("The content of these responses is not what is being questioned: the status, date and reason in them may coincide with the CRL, and are compared separately by this tool."))
+                 + li("tbc", _("Cause."), _("This tool does not determine it. Only the issuing entity can explain why the responder certificate is not issued by the CA concerned."))
+                 + "</ul>" + _src(["RFC 6960, 4.2.2.2", "EN 319 411-1 V1.5.1, OVR-6.6.3-01"]) + "</div></details>")
+        rows = [[r["name"], (nf(r["checked"]), r["checked"]), (nf(r["sig"]), r["sig"]), _pct(r["sig"], r["checked"])] for r in results]
+        h.append(f"<h4>{_('By CA')}</h4>" + table("sig-ca", [("CA", False), (_("Tested"), True), (_("Invalid signature"), True), ("%", True)], rows, False, True))
+        rr = [[r["name"], E(why), (nf(n), n)] for r in sg for why, n in sorted(r["sig_reasons"].items(), key=lambda kv: -kv[1])]
+        h.append(f"<h4>{_('Reason reported by the tool')}</h4>" + table("sig-why", [("CA", False), (_("Reason"), False), (_("Serials"), True)], rr, False, True))
+        h.append(f"<h4>{_('By year of the CRL revocation date')}</h4>" + _year_table("sig-y", results, "sig_by_crl_year", _("Year")))
     return "".join(h)
 
 
@@ -559,6 +580,7 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
     tot_time = sum(r["counts"].get("revocation_time_mismatch", 0) for r in results)
     tot_future = sum(r.get("future", 0) for r in results)
     tot_late = sum(r.get("late", 0) for r in results)
+    tot_sig = sum(r.get("sig", 0) for r in results)
     lang = "pt-PT" if get_lang() == "pt" else "en"
     title = _("CRL ↔ OCSP check")
 
@@ -603,9 +625,15 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
              f'<div class="card kpi"><b style="color:var(--crit)">⚠ {nf(tot_good)}</b><span>{_("revoked in the CRL but “good” in OCSP")}</span></div>'
              f'<div class="card kpi"><b style="color:var(--crit)">⚠ {nf(tot_future)}</b><span>{_("OCSP revocation date in the future")}</span></div>'
              f'<div class="card kpi"><b style="color:var(--crit)">{nf(tot_late)}</b><span>{_("difference &gt; 24 h (lack of compliance)")}</span></div>'
+             f'<div class="card kpi"><b style="color:var(--crit)">⚠ {nf(tot_sig)}</b><span>{_("OCSP signature / responder not valid")}</span></div>'
              f'<div class="card kpi"><b style="color:var(--s3)">{nf(tot_time)}</b><span>{_("date differences &gt; {tol:g} s", tol=tol)}</span></div></div>')
-    if tot_good or tot_future or tot_late:
-        h.append(f'<div class="card warnbox">' + _("See “Findings and their grounds” at the start of the report: serious errors (different status in CRL and OCSP; revocation with a date in the future) and lack of compliance (difference over 24 hours).") + "</div>")
+    err_ca = [(r["name"], r["counts"].get("ocsp_error", 0) + r.get("untested", 0)) for r in results if r["counts"].get("ocsp_error", 0) + r.get("untested", 0)]
+    if err_ca:
+        h.append('<div class="card warnbox"><b>' + _("⚠ Connection errors: {n} serials were NOT checked ({cas}).", n=nf(sum(k for _n, k in err_ca)),
+                 cas=", ".join(f"{E(n)}: {nf(k)}" for n, k in err_ca)) + "</b><br>"
+                 + _("Run crl-ocsp-check again with --resume (same command, same --out-dir) to retry them; the report is regenerated with the results obtained.") + "</div>")
+    if tot_good or tot_future or tot_late or tot_sig:
+        h.append(f'<div class="card warnbox">' + _("See “Findings and their grounds” at the start of the report: serious errors (different status in CRL and OCSP; revocation with a date in the future; invalid OCSP signature) and lack of compliance (difference over 24 hours).") + "</div>")
     if tot_good:
         h.append(f'<div class="card warnbox"><b>{_("⚠ Serious finding.")}</b> '
                  + _("{n} serial(s) revoked in the CRL are reported as “good” by OCSP. See each CA's section.", n=tot_good) + "</div>")

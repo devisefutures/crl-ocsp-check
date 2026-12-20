@@ -41,6 +41,14 @@ def main() -> None:
           .not_valid_after(NOW + dt.timedelta(days=700))
           .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
           .sign(key, hashes.SHA256()))
+    # a delegated responder whose certificate was issued by ANOTHER CA (used for the "badresp" cases)
+    rkey = ec.generate_private_key(ec.SECP256R1())
+    other = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Another Synthetic CA")])
+    rcert = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Synthetic VA")]))
+             .issuer_name(other).public_key(rkey.public_key()).serial_number(9)
+             .not_valid_before(NOW - dt.timedelta(days=30)).not_valid_after(NOW + dt.timedelta(days=150))
+             .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.OCSP_SIGNING]), critical=False)
+             .sign(ec.generate_private_key(ec.SECP256R1()), hashes.SHA256()))
     plan: dict[int, tuple[dt.datetime, x509.ReasonFlags, str]] = {}
     reasons = [x509.ReasonFlags.unspecified, x509.ReasonFlags.key_compromise,
                x509.ReasonFlags.cessation_of_operation, x509.ReasonFlags.superseded]
@@ -54,7 +62,7 @@ def main() -> None:
         u = rnd.random()
         kind = ("good" if u < 0.004 else "plus1" if u < 0.20 else "plus5" if u < 0.23
                 else "plus40" if u < 0.235 else "plus4000" if u < 0.236 else "reason" if u < 0.24
-                else "future" if u < 0.27 else "ok")
+                else "future" if u < 0.27 else "badresp" if u < 0.285 else "err" if u < 0.287 else "ok")
         plan[s] = (t, r, kind)
         b = x509.RevokedCertificateBuilder().serial_number(s).revocation_date(t)
         if r != x509.ReasonFlags.unspecified:
@@ -65,6 +73,8 @@ def main() -> None:
     def fake_http(url, data=None, headers=None, timeout=30, retries=3, tor=False):
         req = ocsp.load_der_ocsp_request(data)
         t, r, kind = plan[req.serial_number]
+        if kind == "err":
+            raise RuntimeError("ConnectTimeout: synthetic connection error")
         extra = {"plus1": 1, "plus5": 5, "plus40": 40, "plus4000": 4000}.get(kind, 0)
         if kind == "future":  # OCSP revocation time ~2-4 years after "now"
             extra = int((NOW - t).total_seconds()) + 86400 * (700 + rnd.randrange(700))
@@ -79,6 +89,9 @@ def main() -> None:
             rb = rb.add_response_by_hash(req.issuer_name_hash, req.issuer_key_hash, req.serial_number,
                                          req.hash_algorithm, ocsp.OCSPCertStatus.REVOKED, NOW,
                                          NOW + dt.timedelta(days=1), t + dt.timedelta(seconds=extra), r)
+        if kind == "badresp":
+            rb = rb.responder_id(ocsp.OCSPResponderEncoding.HASH, rcert).certificates([rcert, ca])
+            return rb.sign(rkey, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
         rb = rb.responder_id(ocsp.OCSPResponderEncoding.HASH, ca)
         return rb.sign(key, hashes.SHA256()).public_bytes(serialization.Encoding.DER)
 
