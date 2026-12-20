@@ -67,6 +67,19 @@ Outputs in `--out-dir`: `discrepancies.csv` (with `time_diff_s` = OCSP time − 
 - **Warning: without `--resume`, the CA's `results-<ca>.jsonl` is deleted and the run starts from scratch.**
 - Keep `out/` between runs. With `--sample`, use the same `--sample` and `--seed` when resuming.
 
+### Reusing results when new CRLs are issued
+
+`--resume` is also how to follow a CA over time. On every run the CRLs are downloaded again (there is no CRL cache) and their signature and validity are checked. With `--resume` only the serials that are **not yet** in `out/results-<ca>.jsonl` are sent to OCSP; the rest are reused, and the reports are regenerated with old and new results together. Keep the same `--out-dir`.
+
+**Known limits** (not handled by the code; keep them in mind when reading a report built from reused results):
+
+- **Old results are never re-checked.** A serial already tested is not queried again, even if OCSP changed afterwards (a corrected date, a released `certificateHold`, a `good` answer that became `revoked`).
+- **Changed CRL data.** The comparison uses the new CRL against the old OCSP answer. If a serial's date or reason changed in the CRL, the discrepancy may be false or hidden.
+- **Serials that leave the CRL** (for example after expiry) are no longer counted in the report, but stay in the results file.
+- **Results have different dates.** Each answer is stamped with the time of its query; old and new answers come from different moments.
+- **Delta CRLs are not read**, only base CRLs: revocations published after the base CRL are not tested until the next base CRL.
+- With `--sample`, always use the same `--sample` and `--seed`, otherwise the sample changes.
+
 ### Automatic slowdown
 
 If the last 20 responses contain **5 or more `ocsp_error`**, the rate is halved (minimum 1 request/s) and, with Tor, the circuit is changed. After **100 consecutive successes** the rate steps back up (×2) until the initial `--rps` is restored. Changes are printed and saved in `out/rate-changes.log`. Tune with `--throttle-window`, `--throttle-errors`, `--throttle-factor`, `--min-rps`, `--recover-after`; disable with `--no-auto-throttle`.
@@ -167,6 +180,19 @@ Saídas em `--out-dir`: `discrepancies.csv` (com `time_diff_s` = data OCSP − d
 - **Para retomar, voltar a correr o mesmo comando com `--resume`.** Os serials já testados são saltados, os `ocsp_error` são repetidos e os relatórios são regenerados com tudo.
 - **Atenção: sem `--resume`, o `results-<ca>.jsonl` da CA é apagado e a corrida recomeça do zero.**
 - Manter a pasta `out/` entre corridas. Com `--sample`, usar o mesmo `--sample` e `--seed` na retoma.
+
+### Reutilizar resultados quando são emitidas novas CRLs
+
+O `--resume` serve também para acompanhar uma CA ao longo do tempo. Em cada execução as CRLs são descarregadas de novo (não há cache de CRLs) e a assinatura e a validade são verificadas. Com `--resume`, só os serials que **ainda não** estão em `out/results-<ca>.jsonl` são enviados ao OCSP; os restantes são reutilizados e os relatórios são regenerados com os resultados antigos e novos. Manter a mesma `--out-dir`.
+
+**Limites conhecidos** (o código não os trata; ter em conta ao ler um relatório feito com resultados reutilizados):
+
+- **Os resultados antigos nunca são revalidados.** Um serial já testado não volta a ser consultado, mesmo que o OCSP tenha mudado depois (uma data corrigida, um `certificateHold` levantado, uma resposta `good` que passou a `revoked`).
+- **Dados da CRL que mudam.** A comparação usa a CRL nova contra a resposta OCSP antiga. Se a data ou o motivo de um serial mudou na CRL, a discrepância pode ser falsa ou ficar escondida.
+- **Serials que saem da CRL** (por exemplo depois de expirarem) deixam de contar no relatório, mas ficam no ficheiro de resultados.
+- **Os resultados têm datas diferentes.** Cada resposta tem a hora da sua consulta; as respostas antigas e novas são de momentos diferentes.
+- **As CRLs delta não são lidas**, só as CRLs base: as revogações publicadas depois da base só são testadas na base seguinte.
+- Com `--sample`, usar sempre o mesmo `--sample` e `--seed`, senão a amostra muda.
 
 ### Abrandamento automático
 
