@@ -20,11 +20,12 @@ def test_full_run(config, fake_http, tmp_path):
     out = tmp_path / "out"
     assert run(config, out) == 1  # discrepancies found
     r = rows(out)
-    assert set(r) == {"2", "4", "5"}  # 1 ok, 3 tolerated (+1 s)
+    assert set(r) == {"2", "4", "5", "6"}  # 1 ok, 3 tolerated (+1 s)
+    assert r["6"]["problems"] == "ocsp_future_revocation_time;revocation_time_mismatch"
     assert r["2"]["problems"] == "ocsp_good"
     assert r["4"]["problems"] == "revocation_time_mismatch" and r["4"]["time_diff_s"] == "30"
     assert r["5"]["problems"] == "revocation_reason_mismatch"
-    assert len(fake_http.calls) == 5
+    assert len(fake_http.calls) == 6
     assert "Revoked in the CRL but not as" in (out / "summary.md").read_text()
 
 

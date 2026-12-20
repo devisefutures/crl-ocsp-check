@@ -24,6 +24,7 @@ CASES = {
     0x03: "plus1",         # OCSP time = CRL + 1 s (tolerated)
     0x04: "plus30",        # OCSP time = CRL + 30 s (mismatch)
     0x05: "reason",        # different reason
+    0x06: "future",        # OCSP revocation time in the future (serious)
 }
 
 
@@ -62,7 +63,8 @@ def make_response(pki, req_der: bytes) -> bytes:
         b = b.add_response_by_hash(req.issuer_name_hash, req.issuer_key_hash, serial, req.hash_algorithm,
                                    ocsp.OCSPCertStatus.GOOD, NOW, NOW + dt.timedelta(days=1), None, None)
     else:
-        t = {"plus1": T0 + dt.timedelta(seconds=1), "plus30": T0 + dt.timedelta(seconds=30)}.get(kind, T0)
+        t = {"plus1": T0 + dt.timedelta(seconds=1), "plus30": T0 + dt.timedelta(seconds=30),
+             "future": NOW + dt.timedelta(days=900)}.get(kind, T0)
         reason = x509.ReasonFlags.superseded if kind == "reason" else x509.ReasonFlags.key_compromise
         b = b.add_response_by_hash(req.issuer_name_hash, req.issuer_key_hash, serial, req.hash_algorithm,
                                    ocsp.OCSPCertStatus.REVOKED, NOW, NOW + dt.timedelta(days=1), t, reason)

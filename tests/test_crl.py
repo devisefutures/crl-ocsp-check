@@ -10,7 +10,7 @@ def test_collect_revoked(pki):
     ca = cli.load_cert(str(pki["dir"] / "ca.pem"), pki["dir"])
     info, warns = [], []
     rev = cli.collect_revoked({"crl_file": str(pki["dir"] / "ca.crl")}, ca, pki["dir"], warns, info)
-    assert sorted(rev) == [1, 2, 3, 4, 5]
+    assert sorted(rev) == [1, 2, 3, 4, 5, 6]
     assert warns == [] and "no. 7" in info[0]
 
 

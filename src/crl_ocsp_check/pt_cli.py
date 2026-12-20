@@ -119,4 +119,11 @@ PT: dict[str, str] = {
     "up to 2 s": "até 2 s",
     "over 1 h": "mais de 1 h",
     "OCSP earlier": "OCSP anterior",
+    "SERIOUS ERROR: OCSP revocation date in the future": "ERRO GRAVE: data de revogação no OCSP no futuro",
+    "OCSP reports status revoked but a revocationTime after the date of the response (RFC 6960, 2.4: the time at which the certificate was revoked).": "O OCSP indica o estado revoked mas um revocationTime posterior à data da resposta (RFC 6960, 2.4: o momento em que o certificado foi revogado).",
+    "Revoked in OCSP": "Revogados no OCSP",
+    "With a future date": "Com data no futuro",
+    "Latest date": "Data mais tardia",
+    "Year of the OCSP date": "Ano da data no OCSP",
+    "Total": "Total",
 }

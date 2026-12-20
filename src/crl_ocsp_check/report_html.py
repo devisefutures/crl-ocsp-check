@@ -299,10 +299,7 @@ def section_ca(r: dict, tol: float, idx: int, ref: str = "") -> str:
 
     if r.get("future"):
         parts.append(f'<div class="card warnbox">{badge("fact")} '
-                     + _("{n} serials have status “revoked” in OCSP but a revocation date after the date of the OCSP response (latest: {mx}). "
-                         "The status field says revoked; only the date field is inconsistent.", n=nf(r["future"]), mx=r["future_max"])
-                     + f"<br>{badge('tbc')} "
-                     + _("How relying parties treat a revocation date in the future depends on their validation software; to be confirmed with the issuing entity.")
+                     + _("⚠ Serious error: {n} serials have status “revoked” in OCSP but a revocation date after the date of the OCSP response (latest: {mx}). See “Serious error” at the start of the report.", n=nf(r["future"]), mx=r["future_max"])
                      + "</div>")
 
     # chart: histogram of the differences (all revoked), log scale
@@ -377,7 +374,7 @@ def section_ca(r: dict, tol: float, idx: int, ref: str = "") -> str:
                              [[d, (nf(byday[d][0]), byday[d][0]), (nf(byday[d][1]), byday[d][1])] for d in days], False, False) + "</div></details>")
 
     # serious findings
-    serious = [x for x in bad_rows if x["problems"] != "revocation_time_mismatch"]
+    serious = [x for x in bad_rows if set(x["problems"].split(";")) - {"revocation_time_mismatch", "revocation_reason_mismatch", "ocsp_future_revocation_time"}]
     if serious:
         parts.append(f'<h3>{_("⚠ Revoked in the CRL but not as “revoked” in OCSP ({n})", n=len(serious))}</h3>'
                      f'<div class="card warnbox">{badge("fact")} '
@@ -426,12 +423,61 @@ def _crls_used(r: dict) -> str:
     return "; ".join(out)
 
 
+def section_future(results: list[dict]) -> str:
+    """Start-of-report section: OCSP revocation dates in the future (serious error), with its normative grounds."""
+    aff = [r for r in results if r.get("future")]
+    if not aff:
+        return ""
+    n_fut = sum(r["future"] for r in aff)
+    n_rev = sum(r["ocsp_revoked"] for r in aff)
+    mx = max(r["future_max"] for r in aff)
+    h = [f'<h2 id="future">{_("⚠ Serious error: revocation date in the future in OCSP")}</h2>',
+         f'<div class="card warnbox">{badge("fact")} '
+         + _("{n} serials ({pct}% of the serials that OCSP reports as revoked, in {k} affected CA(s)) have status “revoked” and a revocation date (revocationTime) after the date of the OCSP response. The latest date is {mx}.",
+             n=nf(n_fut), pct=nf(100 * n_fut / max(1, n_rev), 1), k=len(aff), mx=E(mx)) + "</div>",
+         f'<details open><summary>{_("Why this is a serious error, and what the standards say about this date")}</summary><div class="in"><ul>',
+         f"<li>{badge('fact')} <b>{_('What the date is.')}</b> "
+         + _("RFC 6960, 2.4: revocationTime is “the time at which the certificate was revoked or placed on hold”. RFC 5280, 5.1.2.6 and 5.3.2: in the CRL, the revocation date is the date on which the revocation occurred, that is, the date at which the CA processed the revocation. Both describe something that has already happened: a revocation cannot have occurred in the future.") + "</li>",
+         f"<li>{badge('fact')} <b>{_('The only origin the standards give for a future date.')}</b> "
+         + _("ETSI EN 319 411-1 (V1.5.1), REV-6.2.4-05A: if a revocation is requested for a future date (for example, the subject's planned cessation from his/her duties), the scheduled date may be considered as the time at which the request was received. This concerns when the request counts as received.") + "</li>",
+         f"<li>{badge('fact')} <b>{_('Why it does not explain these cases.')}</b> "
+         + _("These serials are already listed in the CRL as revoked, with a date in the past, and OCSP already answers “revoked” (not “good”). A scheduled revocation, treated as received only on the scheduled date, would not yet be published as revoked, in the CRL or in OCSP, before that date.") + "</li>",
+         f"<li>{badge('fact')} <b>{_('The two sources must agree.')}</b> "
+         + _("EN 319 411-1, CSS-6.3.10-09: when CRL and OCSP are both provided, the information must be consistent over time, allowing only for update delays; REV-6.2.4-03A and -03C limit that delay to 24 hours; CSS-6.3.10-09A requires the CPS to document the origin of delays and how to interpret differences. The change history of EN 319 411-2 (V2.6.1) records requirements added so that the date and time of revocation are consistent whatever the status service used. A difference of years is not an update delay.") + "</li>",
+         f"<li>{badge('fact')} <b>{_('Effect of the revocation date on qualified certificates.')}</b> "
+         + _("EN 319 411-2 (V2.6.1), mapping table of Regulation (EU) No 910/2014: a revoked qualified certificate loses its validity from the moment of its revocation, and the revocation becomes effective immediately upon its publication. With OCSP stating a revocation date in the future, the moment from which the certificate loses its validity is itself contradicted by the CRL.") + "</li>",
+         f"<li>{badge('tbc')} <b>{_('Consequence for relying parties.')}</b> "
+         + _("A validator that takes the revocation time from OCSP may treat the certificate as still valid until that date, or accept signatures and seals created until then. How each validator behaves depends on its software; to be confirmed.") + "</li>",
+         f"<li>{badge('tbc')} <b>{_('Where the OCSP date comes from.')}</b> "
+         + _("This tool does not determine it. The standards expect the OCSP date to be the time of revocation, which is the one in the CRL. Only the issuing entity can explain the origin of the OCSP value.") + "</li>",
+         f'</ul><p class="muted small">{_("Sources: RFC 6960 (2013), 2.2 and 2.4; RFC 5280 (2008), 5.1.2.6 and 5.3.2; ETSI EN 319 411-1 V1.5.1 (2025-04), REV-6.2.4-03A, -03C, -05A, CSS-6.3.10-09 and -09A; ETSI EN 319 411-2 V2.6.1 (2025-06), change history and mapping table of Regulation (EU) No 910/2014.")}</p></div></details>']
+    rows = []
+    for r in aff:
+        rows.append([r["name"], (nf(r["ocsp_revoked"]), r["ocsp_revoked"]), (nf(r["future"]), r["future"]),
+                     (nf(100 * r["future"] / max(1, r["ocsp_revoked"]), 1) + "%", 100 * r["future"] / max(1, r["ocsp_revoked"])), r["future_max"]])
+    tot = sum(r["ocsp_revoked"] for r in results)
+    rows.append([_("All CAs"), (nf(tot), tot), (nf(n_fut), n_fut), (nf(100 * n_fut / max(1, tot), 1) + "%", 100 * n_fut / max(1, tot)), mx])
+    h.append(f"<h3>{_('By CA')}</h3>" + table("fut-ca", [("CA", False), (_("Revoked in OCSP"), True), (_("With a future date"), True),
+                                                       ("%", True), (_("Latest date"), False)], rows, False, True))
+    for key, title, tid in (("future_by_ocsp_year", _("By year of the OCSP revocation date"), "fut-oy"),
+                            ("future_by_crl_year", _("By year of the CRL revocation date"), "fut-cy")):
+        years = sorted({y for r in aff for y in r[key]})
+        yrows = []
+        for y in years:
+            vals = [r[key].get(y, 0) for r in aff]
+            yrows.append([y] + [(nf(v), v) for v in vals] + [(nf(sum(vals)), sum(vals))])
+        yrows.append([_("Total")] + [(nf(r["future"]), r["future"]) for r in aff] + [(nf(n_fut), n_fut)])
+        h.append(f"<h3>{title}</h3>" + table(tid, [(_("Year"), False)] + [(r["name"], True) for r in aff] + [(_("Total"), True)], yrows, False, True))
+    return "".join(h)
+
+
 def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
     tol = meta["tolerance"]
     tot_checked = sum(r["checked"] for r in results)
     tot_ok = sum(r["counts"].get("ok", 0) for r in results)
     tot_good = sum(1 for r in results for x in r["rows"] if "ocsp_good" in x["problems"])
     tot_time = sum(r["counts"].get("revocation_time_mismatch", 0) for r in results)
+    tot_future = sum(r.get("future", 0) for r in results)
     lang = "pt-PT" if get_lang() == "pt" else "en"
     title = _("CRL ↔ OCSP check")
 
@@ -466,6 +512,7 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
                       nf(100 * r['checked'] / max(1, r['total']), 1) + "%", _crls_used(r) or "—"])
     h.append(table("enq", [("CA", False), (_("In the CRL"), True), (_("Tested"), True), (_("Coverage"), True), (_("CRLs used (no. of serials; issued)"), False)],
                    rows0, False, False))
+    h.append(section_future(results))
 
     # 1. executive summary
     h.append(f"<h2>{_('Summary')}</h2>")
@@ -473,6 +520,7 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
              f'<div class="card kpi"><b>{nf(tot_checked)}</b><span>{_("serials tested in {n} CA(s)", n=len(results))}</span></div>'
              f'<div class="card kpi"><b>{nf(100 * tot_ok / max(1, tot_checked), 2)}%</b><span>{_("OK ({n})", n=f"{nf(tot_ok)}")}</span></div>'
              f'<div class="card kpi"><b style="color:var(--crit)">⚠ {nf(tot_good)}</b><span>{_("revoked in the CRL but “good” in OCSP")}</span></div>'
+             f'<div class="card kpi"><b style="color:var(--crit)">⚠ {nf(tot_future)}</b><span>{_("OCSP revocation date in the future")}</span></div>'
              f'<div class="card kpi"><b style="color:var(--s3)">{nf(tot_time)}</b><span>{_("date differences &gt; {tol:g} s", tol=tol)}</span></div></div>')
     if tot_good:
         h.append(f'<div class="card warnbox"><b>{_("⚠ Serious finding.")}</b> '
@@ -483,9 +531,10 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
         g = sum(1 for x in r["rows"] if "ocsp_good" in x["problems"])
         rows.append([f"{r['name']}", (nf(r['total']), r['total']), (nf(r['checked']), r['checked']),
                      (nf(r['counts'].get('ok', 0)), r['counts'].get('ok', 0)), (nf(g), g),
+                     (nf(r.get('future', 0)), r.get('future', 0)),
                      (nf(r['counts'].get('revocation_time_mismatch', 0)), r['counts'].get('revocation_time_mismatch', 0)), lab])
     h.append(table("res", [("CA", False), (_("In the CRL"), True), (_("Tested"), True), ("OK", True), (_("good in OCSP"), True),
-                           (_("Date diff."), True), (_("Status"), False)], rows, False, True))
+                           (_("Future date"), True), (_("Date diff."), True), (_("Status"), False)], rows, False, True))
     if len(results) > 1:
         items = []
         for r in results:

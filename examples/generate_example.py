@@ -53,7 +53,8 @@ def main() -> None:
         r = rnd.choice(reasons)
         u = rnd.random()
         kind = ("good" if u < 0.004 else "plus1" if u < 0.20 else "plus5" if u < 0.23
-                else "plus40" if u < 0.235 else "plus4000" if u < 0.236 else "reason" if u < 0.24 else "ok")
+                else "plus40" if u < 0.235 else "plus4000" if u < 0.236 else "reason" if u < 0.24
+                else "future" if u < 0.27 else "ok")
         plan[s] = (t, r, kind)
         b = x509.RevokedCertificateBuilder().serial_number(s).revocation_date(t)
         if r != x509.ReasonFlags.unspecified:
@@ -65,6 +66,8 @@ def main() -> None:
         req = ocsp.load_der_ocsp_request(data)
         t, r, kind = plan[req.serial_number]
         extra = {"plus1": 1, "plus5": 5, "plus40": 40, "plus4000": 4000}.get(kind, 0)
+        if kind == "future":  # OCSP revocation time ~2-4 years after "now"
+            extra = int((NOW - t).total_seconds()) + 86400 * (700 + rnd.randrange(700))
         rb = ocsp.OCSPResponseBuilder()
         if kind == "good":
             rb = rb.add_response_by_hash(req.issuer_name_hash, req.issuer_key_hash, req.serial_number,

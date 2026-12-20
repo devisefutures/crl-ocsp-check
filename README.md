@@ -19,6 +19,7 @@ Copyright 2026 Devise Futures, Lda. · Author: José Miranda · Licensed under t
 |---|---|
 | `ocsp_good` / `ocsp_unknown` | the CRL revokes the serial, OCSP does not |
 | `revocation_time_mismatch` / `revocation_reason_mismatch` | revoked in both, but with different data (no reason ≡ `unspecified`) |
+| `ocsp_future_revocation_time` | **serious**: OCSP says `revoked` with a revocation time after the response date (a revocation cannot occur in the future: RFC 6960 2.4, RFC 5280 5.1.2.6) |
 | `ocsp_signature_invalid` / `ocsp_stale` | untrustworthy or expired response |
 | `ocsp_error` | HTTP or parsing error, or `responseStatus` ≠ successful |
 
@@ -118,6 +119,7 @@ Copyright 2026 Devise Futures, Lda. · Autor: José Miranda · Licença [Apache 
 |---|---|
 | `ocsp_good` / `ocsp_unknown` | a CRL revoga, o OCSP não |
 | `revocation_time_mismatch` / `revocation_reason_mismatch` | revogado nos dois, mas com dados diferentes (ausência de motivo ≡ `unspecified`) |
+| `ocsp_future_revocation_time` | **grave**: o OCSP diz `revoked` com data de revogação posterior à data da resposta (uma revogação não pode ocorrer no futuro: RFC 6960 2.4, RFC 5280 5.1.2.6) |
 | `ocsp_signature_invalid` / `ocsp_stale` | resposta não fiável ou fora de prazo |
 | `ocsp_error` | erro HTTP ou de parsing, ou `responseStatus` ≠ successful |
 

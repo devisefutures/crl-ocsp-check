@@ -19,6 +19,12 @@ def test_good_and_unknown():
     assert cli.classify(entry(), {"status": "unknown"}) == ["ocsp_unknown"]
 
 
+def test_future_revocation_time_is_flagged():
+    o = {"status": "revoked", "time": "2030-01-01T00:00:00Z", "reason": "unspecified"}
+    assert cli.FUTURE in cli.classify(entry(), o, "2026-12-20T00:00:00Z")
+    assert cli.FUTURE not in cli.classify(entry(), o, "2031-01-01T00:00:00Z")  # relative to the response time
+
+
 def test_error_short_circuits():
     assert cli.classify(entry(), {"status": "error", "error": "x"}) == ["ocsp_error"]
 

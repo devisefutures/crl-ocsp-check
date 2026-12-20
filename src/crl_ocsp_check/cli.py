@@ -477,7 +477,11 @@ class OcspChecker:
 
 
 # ------------------------------------------------------------------ comparison
-def classify(entry: dict, o: dict) -> list[str]:
+FUTURE = "ocsp_future_revocation_time"
+
+
+def classify(entry: dict, o: dict, ref: str | None = None) -> list[str]:
+    """Problems of one serial. `ref` (ISO time of the OCSP response, default: now) dates the future check."""
     problems = []
     st = o.get("status")
     if st == "error":
@@ -491,6 +495,8 @@ def classify(entry: dict, o: dict) -> list[str]:
     elif st == "unknown":
         problems.append("ocsp_unknown")
     elif st == "revoked":
+        if o.get("time", "") > (ref or iso(utcnow())):  # revocationTime after the response was obtained
+            problems.append(FUTURE)
         try:
             diff = abs((dt.datetime.strptime(o["time"], "%Y-%m-%dT%H:%M:%SZ")
                         - dt.datetime.strptime(iso(entry["time"]), "%Y-%m-%dT%H:%M:%SZ")).total_seconds())
@@ -581,7 +587,8 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
     load_base = base
     res = {"name": name, "warnings": [], "info": [], "fatal": None, "total": 0, "checked": 0,
            "counts": {}, "rows": [], "ocsp_url": None, "tbuckets": {}, "tmax": 0,
-           "monthly": {}, "hist": {}, "per_min": {}, "partial": False, "future": 0, "future_max": "", "ts_min": "", "ts_max": "", "ts_n": 0}
+           "monthly": {}, "hist": {}, "per_min": {}, "partial": False, "future": 0, "future_max": "", "ocsp_revoked": 0,
+           "future_by_ocsp_year": {}, "future_by_crl_year": {}, "ts_min": "", "ts_max": "", "ts_n": 0}
     try:
         issuer = load_cert(ca["issuer_cert"], base)
         revoked = collect_revoked(ca, issuer, load_base, res["warnings"], res["info"])
@@ -653,7 +660,7 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
     live: dict[str, int] = {}
     for e in entries:  # resume: progress includes what was already saved
         if e["serial"] in done:
-            for p in classify(e, done[e["serial"]]["ocsp"]) or ["ok"]:
+            for p in classify(e, done[e["serial"]]["ocsp"], done[e["serial"]].get("ts")) or ["ok"]:
                 live[p] = live.get(p, 0) + 1
     t0 = time.monotonic()
     last = [t0]
@@ -696,7 +703,7 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
                     f.write(json.dumps(rec) + "\n")
                     f.flush()
                     done[e["serial"]] = rec
-                    for p in classify(e, o) or ["ok"]:
+                    for p in classify(e, o, rec["ts"]) or ["ok"]:
                         live[p] = live.get(p, 0) + 1
                     if throttle:
                         throttle.record(o.get("status") == "error")
@@ -716,11 +723,15 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
     for e in entries:
         r = done[e["serial"]]
         o = r["ocsp"]
-        probs = classify(e, o)
+        probs = classify(e, o, r.get("ts"))
         res["checked"] += 1
-        if o.get("status") == "revoked" and o.get("time", "") > (r.get("ts") or iso(utcnow())):
-            res["future"] += 1  # OCSP revocation date after the moment the response was obtained
+        if o.get("status") == "revoked":
+            res["ocsp_revoked"] += 1
+        if FUTURE in probs:
+            res["future"] += 1
             res["future_max"] = max(res["future_max"], o["time"])
+            for key, year in (("future_by_ocsp_year", o["time"][:4]), ("future_by_crl_year", iso(e["time"])[:4])):
+                res[key][year] = res[key].get(year, 0) + 1
         m = res["monthly"].setdefault(iso(e["time"])[:7], [0, 0])
         m[0] += 1
         m[1] += 1 if probs else 0
@@ -805,6 +816,21 @@ def write_reports(results: list[dict], out_dir: Path, started: dt.datetime) -> N
         bad = len(r["rows"])
         state = _("ERROR: {e}", e=r["fatal"]) if r["fatal"] else ("OK" if not bad else _("DISCREPANCIES"))
         L.append(f"| {r['name']} | {r['total']} | {r['checked']} | {r['counts'].get('ok', 0)} | {bad} | {state} |")
+    if any(r.get("future") for r in results):
+        L += ["", "## " + _("SERIOUS ERROR: OCSP revocation date in the future"), "",
+              _("OCSP reports status revoked but a revocationTime after the date of the response (RFC 6960, 2.4: the time at which the certificate was revoked)."), "",
+              "| " + " | ".join([_("CA"), _("Revoked in OCSP"), _("With a future date"), "%", _("Latest date")]) + " |",
+              "|---|---:|---:|---:|---|"]
+        for r in results:
+            if r.get("future"):
+                L.append(f"| {r['name']} | {r['ocsp_revoked']} | {r['future']} | "
+                         f"{loc(f'{100 * r['future'] / max(1, r['ocsp_revoked']):.1f}')} | {r['future_max']} |")
+        years = sorted({y for r in results for y in r["future_by_ocsp_year"]})
+        L += ["", "| " + " | ".join([_("Year of the OCSP date")] + [r["name"] for r in results] + [_("Total")]) + " |",
+              "|---|" + "---:|" * (len(results) + 1)]
+        for y in years:
+            vals = [r["future_by_ocsp_year"].get(y, 0) for r in results]
+            L.append(f"| {y} | " + " | ".join(str(v) for v in vals) + f" | {sum(vals)} |")
     for r in results:
         L += ["", f"## {r['name']}", ""]
         if r["fatal"]:
@@ -823,7 +849,7 @@ def write_reports(results: list[dict], out_dir: Path, started: dt.datetime) -> N
                   "| " + _("Difference") + " | " + _("Serials") + " |", "|---|---:|"]
             L += [f"| {_(label)} | {r['tbuckets'][label]} |" for _lim, label in TIME_BUCKETS if label in r["tbuckets"]]
             L.append("")
-        serious = [x for x in r["rows"] if x["problems"] != "revocation_time_mismatch"]
+        serious = [x for x in r["rows"] if set(x["problems"].split(";")) - {"revocation_time_mismatch", "revocation_reason_mismatch", FUTURE}]
         if serious:
             L += ["", "### " + _("Revoked in the CRL but not as `revoked` in OCSP ({n})", n=len(serious)), "",
                   "| " + " | ".join([_("Serial (hex)"), _("Problem"), _("Revoked in CRL"), _("CRL reason"),
