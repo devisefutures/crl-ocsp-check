@@ -312,6 +312,12 @@ def section_ca(r: dict, tol: float, idx: int, ref: str = "") -> str:
                      + _("⚠ Serious error: {n} serials have status “revoked” in OCSP but a revocation date after the date of the OCSP response (latest: {mx}). See “Serious error” in the findings at the start of the report.", n=nf(r["future"]), mx=r["future_max"])
                      + "</div>")
 
+    if r.get("future"):
+        for key, head in (("future_by_ocsp_year", _("Future revocation dates in OCSP, by year of the OCSP date")),
+                          ("future_by_crl_year", _("Serials with a future revocation date in OCSP, by year of the CRL revocation date"))):
+            yrs = sorted(r[key])
+            parts.append(f"<h3>{head}</h3>" + svg_vbars(yrs, [r[key][y] for y in yrs], "var(--crit)", height=190,
+                         tips=[_("{y}: {n} serials", y=y, n=nf(r[key][y])) for y in yrs]))
     # chart: histogram of the differences (all revoked), log scale
     hist = r["hist"]
     vals = [hist.get(k, 0) for k in HIST_BINS]
@@ -434,7 +440,7 @@ def _crls_used(r: dict) -> str:
 
 
 def _year_table(tid: str, results: list[dict], key: str, first: str) -> str:
-    aff = [r for r in results if r.get(key)]
+    aff = results  # every CA, including those with no cases
     years = sorted({y for r in aff for y in r[key]})
     rows = []
     for y in years:
@@ -482,7 +488,7 @@ def section_findings(results: list[dict]) -> str:
                  + "</ul>" + _src(["RFC 5280, 6.3.3", "RFC 6960, 2.2", "EN 319 411-1 V1.5.1, CSS-6.3.10-08/-09, REV-6.2.4-03C, REV-6.3.9-04", "EN 319 411-2 V2.6.1, mapping table of Regulation (EU) No 910/2014"])
                  + "</div></details>")
         rows = []
-        for r in st:
+        for r in results:
             g, u = r["counts"].get("ocsp_good", 0), r["counts"].get("ocsp_unknown", 0)
             rows.append([r["name"], (nf(r["checked"]), r["checked"]), (nf(g), g), (nf(u), u), (nf(g + u), g + u), _pct(g + u, r["checked"])])
         h.append(f"<h4>{_('By CA')}</h4>" + table("st-ca", [("CA", False), (_("Tested"), True), ("good", True), ("unknown", True), (_("Total"), True), ("%", True)], rows, False, True))
@@ -502,12 +508,12 @@ def section_findings(results: list[dict]) -> str:
                  + li("fact", _("The only origin the standards give for a future date."), _("ETSI EN 319 411-1 (V1.5.1), REV-6.2.4-05A: if a revocation is requested for a future date (for example, the subject's planned cessation from his/her duties), the scheduled date may be considered as the time at which the request was received. This concerns when the request counts as received."))
                  + li("fact", _("Why it does not explain these cases."), _("These serials are already listed in the CRL as revoked, with a date in the past, and OCSP already answers “revoked” (not “good”). A scheduled revocation, treated as received only on the scheduled date, would not yet be published as revoked, in the CRL or in OCSP, before that date."))
                  + li("int", _("Why it is serious."), _("OCSP states that the certificate was revoked at a moment that has not yet occurred. Taken literally, the certificate was not yet revoked at the response date, which contradicts the status “revoked” in the same response and the CRL, and the date from which the certificate loses its validity (EN 319 411-2, mapping table of Regulation (EU) No 910/2014) becomes undefined."))
-                 + li("tbc", _("Consequence for relying parties."), _("A validator that takes the revocation time from OCSP may treat the certificate as still valid until that date, or accept signatures and seals created until then. How each validator behaves depends on its software; to be confirmed."))
-                 + li("tbc", _("Where the OCSP date comes from."), _("This tool does not determine it. The expectation (interpretation) is that the OCSP revocation time is the moment at which the revocation was entered in the OCSP service, close to the date in the CRL (REV-6.2.4-03A and -03C: at most 24 hours). A date in the future corresponds to neither. Only the issuing entity can explain the origin of the OCSP value."))
+                 + li("int", _("Consequence for relying parties."), _("A validator that takes the revocation time from OCSP may treat the certificate as still valid until that date, or accept signatures and seals created until then. How each validator behaves depends on its software."))
+                 + li("int", _("Where the OCSP date comes from."), _("This tool does not determine it. The expectation is that the OCSP revocation time is the moment at which the revocation was entered in the OCSP service, close to the date in the CRL (REV-6.2.4-03A and -03C: at most 24 hours). A date in the future corresponds to neither. Only the issuing entity can explain the origin of the OCSP value."))
                  + "</ul>" + _src(["RFC 6960, 2.2 and 2.4", "RFC 5280, 5.1.2.6 and 5.3.2", "EN 319 411-1 V1.5.1, REV-6.2.4-03A, -03C, -05A", "EN 319 411-2 V2.6.1, mapping table of Regulation (EU) No 910/2014"])
                  + "</div></details>")
         rows = []
-        for r in fu:
+        for r in results:
             rows.append([r["name"], (nf(r["ocsp_revoked"]), r["ocsp_revoked"]), (nf(r["future"]), r["future"]), _pct(r["future"], r["ocsp_revoked"]), r["future_max"]])
         tot = sum(r["ocsp_revoked"] for r in results)
         rows.append([_("All CAs"), (nf(tot), tot), (nf(n_fut), n_fut), _pct(n_fut, tot), mx])
@@ -527,11 +533,11 @@ def section_findings(results: list[dict]) -> str:
                  f'<details open><summary>{_("Why this is a lack of compliance")}</summary><div class="in"><ul>'
                  + li("fact", _("Requirement."), _("EN 319 411-1 (V1.5.1), REV-6.2.4-03A: the maximum delay between the receipt of a revocation request and the actual change of the status information being available to all relying parties shall be at most 24 hours. REV-6.2.4-03C: if the TSP supports both CRL and on-line status service, the 24 hour maximum applies to both methods. EN 319 411-2 (V2.6.1) requires these clauses (REV-6.2.4-01)."))
                  + li("int", _("How the tool applies it."), _("The date in the CRL is taken as the moment the revocation was published in the CRL, and the revocation time in OCSP as the moment it was published in OCSP. If they differ by more than 24 hours, one of the two services was updated more than 24 hours after the other, so the 24 hours of REV-6.2.4-03C were not respected in at least one of them. The difference is counted in both directions (OCSP later or earlier than the CRL)."))
-                 + li("tbc", _("Limits."), _("The standard counts the 24 hours from the receipt of the revocation request, which this tool does not know. The CPS may document delays and their origin (CSS-6.3.10-09A). The tool therefore reports the objective difference between the two sources and the issuing entity can show, if it applies, the justification."))
+                 + li("int", _("Note."), _("The standard counts the 24 hours from the receipt of the revocation request, which this tool does not have; the objective difference between the two sources is therefore the indicator used. Where the CPS documents delays and their origin (CSS-6.3.10-09A), the issuing entity can refer to it."))
                  + "</ul>" + _src(["EN 319 411-1 V1.5.1, REV-6.2.4-03A, -03C, CSS-6.3.10-09 and -09A", "EN 319 411-2 V2.6.1, REV-6.2.4-01"])
                  + "</div></details>")
         rows = []
-        for r in la:
+        for r in results:
             rows.append([r["name"], (nf(r["ocsp_revoked"]), r["ocsp_revoked"]), (nf(r["late"]), r["late"]), _pct(r["late"], r["ocsp_revoked"]),
                          (nf(r["late_before"]), r["late_before"]), (nf(r["late_future"]), r["late_future"]), (nf(r["late_max_s"] // 86400), r["late_max_s"] // 86400)])
         tot = sum(r["ocsp_revoked"] for r in results)
@@ -539,8 +545,8 @@ def section_findings(results: list[dict]) -> str:
                      (nf(sum(r["late_future"] for r in la)), sum(r["late_future"] for r in la)), (nf(max(r["late_max_s"] for r in la) // 86400), max(r["late_max_s"] for r in la) // 86400)])
         h.append(f"<h4>{_('By CA')}</h4>" + table("late-ca", [("CA", False), (_("Revoked in OCSP"), True), (_("Over 24 h"), True), ("%", True), (_("OCSP earlier than CRL"), True),
                                                               (_("Of which future date"), True), (_("Largest difference (days)"), True)], rows, False, True))
-        brow = [[_(label)] + [(nf(r["late_buckets"].get(label, 0)), r["late_buckets"].get(label, 0)) for r in la] for _lim, label in LATE_BUCKETS]
-        h.append(f"<h4>{_('By size of the difference')}</h4>" + table("late-b", [(_("Difference"), False)] + [(r["name"], True) for r in la], brow, False, True))
+        brow = [[_(label)] + [(nf(r["late_buckets"].get(label, 0)), r["late_buckets"].get(label, 0)) for r in results] for _lim, label in LATE_BUCKETS]
+        h.append(f"<h4>{_('By size of the difference')}</h4>" + table("late-b", [(_("Difference"), False)] + [(r["name"], True) for r in results], brow, False, True))
         h.append(f"<h4>{_('By year of the CRL revocation date')}</h4>" + _year_table("late-y", results, "late_by_crl_year", _("Year")))
     return "".join(h)
 
@@ -633,7 +639,7 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
              + f"</li><li>{b(_('Limits:'))} "
              + _("only serials present in the base CRLs used are tested; revocations after those CRLs were issued, and the reverse direction (revoked in OCSP and absent from the CRL), are not covered. Delta CRLs are only used if configured.")
              + "</li></ul></div></details>")
-    h.append(f"<details><summary>{_('How to reproduce')}</summary><div class=\"in\"><code>{E(meta['command'])}</code></div></details>")
+    h.append(f"<details><summary>{_('How to reproduce')}</summary><div class=\"in\">" + _("The code is published in the repository <a href=\"https://github.com/devisefutures/crl-ocsp-check\">https://github.com/devisefutures/crl-ocsp-check</a>.") + "</div></details>")
 
     # 3. per CA
     for i, r in enumerate(results):
