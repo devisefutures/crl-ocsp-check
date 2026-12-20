@@ -124,7 +124,8 @@ PT: dict[str, str] = {
     "By year of revocation": "Por ano de revogação",
     "By quarter of revocation": "Por trimestre de revogação",
     "Serials revoked in each period (CRL revocation date).": "Serials revogados em cada período (data de revogação na CRL).",
-    "Percentage of those serials with at least one discrepancy (serials with discrepancy ÷ serials revoked in the period).": "Percentagem desses serials com pelo menos uma discrepância (serials com discrepância ÷ serials revogados no período).",
+    "Percentage of the serials revoked in each period that have at least one discrepancy (date, reason or status). 100% means that all serials revoked in that period have a discrepancy.":
+        "Percentagem dos serials revogados em cada período que têm pelo menos uma discrepância (data, motivo ou estado). 100% significa que todos os serials revogados nesse período têm discrepância.",
     "Period": "Período",
     "The cause is not determined by this tool (it only compares CRL and OCSP data); only the issuing entity can explain it.": "A causa não é determinada por esta ferramenta (só compara dados da CRL e do OCSP); só a entidade emissora a pode explicar.",
     "The cause of the differences is not determined by this tool; only the issuing entity can explain it.": "A causa das diferenças não é determinada por esta ferramenta; só a entidade emissora a pode explicar.",

@@ -330,7 +330,7 @@ def section_ca(r: dict, tol: float, idx: int, ref: str = "") -> str:
         head = {"month": _("By month of revocation"), "quarter": _("By quarter of revocation"), "year": _("By year of revocation")}[gran]
         parts.append(f"<h3>{head}</h3><p class=\"muted small\">{_('Serials revoked in each period (CRL revocation date).')}</p>")
         parts.append(svg_vbars(plabels, tot, "var(--s1)", height=210))
-        parts.append(f"<p class=\"muted small\">{_('Percentage of those serials with at least one discrepancy (serials with discrepancy ÷ serials revoked in the period).')}</p>")
+        parts.append(f"<p class=\"muted small\">{_('Percentage of the serials revoked in each period that have at least one discrepancy (date, reason or status). 100% means that all serials revoked in that period have a discrepancy.')}</p>")
         parts.append(svg_vbars(plabels, pct, "var(--s3)", fmt="{:.1f}%", height=210,
                                tips=[_("{m}: {bad} of {tot} with discrepancy ({p}%)", m=k, bad=per[k][1], tot=per[k][0], p=nf(p, 1))
                                      for k, p in zip(plabels, pct)]))
