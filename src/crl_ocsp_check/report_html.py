@@ -116,7 +116,7 @@ def svg_hbars(items: list[tuple[str, float, str, str]], width: int = 720) -> str
         if v:
             out.append(f'<rect class="pt" x="{lab_w}" y="{y}" width="{w:.1f}" height="{bar_h}" rx="3" fill="{col}" '
                        f'data-tip="{E(tp)}"/>')
-        out.append(f'<text x="{lab_w + w + 6}" y="{y + 15}">{v:,.0f}</text>')
+        out.append(f'<text x="{lab_w + w + 6}" y="{y + 15}">{nf(v)}</text>')
     out.append("</svg>")
     return "".join(out)
 
@@ -658,9 +658,10 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
         rows.append([f"{r['name']}", (nf(r['total']), r['total']), (nf(r['checked']), r['checked']),
                      (nf(r['counts'].get('ok', 0)), r['counts'].get('ok', 0)), (nf(g), g),
                      (nf(r.get('future', 0)), r.get('future', 0)), (nf(r.get('late', 0)), r.get('late', 0)),
+                     (nf(r.get('sig', 0)), r.get('sig', 0)),
                      (nf(r['counts'].get('revocation_time_mismatch', 0)), r['counts'].get('revocation_time_mismatch', 0)), lab])
     h.append(table("res", [("CA", False), (_("In the CRL"), True), (_("Tested"), True), ("OK", True), (_("good in OCSP"), True),
-                           (_("Future date"), True), (_("Over 24 h"), True), (_("Date diff."), True), (_("Status"), False)], rows, False, True))
+                           (_("Future date"), True), (_("Over 24 h"), True), (_("Invalid signature"), True), (_("Date diff."), True), (_("Status"), False)], rows, False, True))
     if len(results) > 1:
         items = []
         for r in results:
@@ -669,7 +670,8 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
             items += [(_("{name} · date diff.", name=r["name"]), nt, "var(--s3)", _("{name}: {n} date differences", name=r["name"], n=nt)),
                       (_("{name} · ⚠ good", name=r["name"]), g, "var(--crit)", _("{name}: {n} good in OCSP", name=r["name"], n=g)),
                       (_("{name} · future date", name=r["name"]), r.get("future", 0), "var(--crit)", _("{name}: {n} with a future date", name=r["name"], n=r.get("future", 0))),
-                      (_("{name} · over 24 h", name=r["name"]), r.get("late", 0), "var(--crit)", _("{name}: {n} over 24 h", name=r["name"], n=r.get("late", 0)))]
+                      (_("{name} · over 24 h", name=r["name"]), r.get("late", 0), "var(--crit)", _("{name}: {n} over 24 h", name=r["name"], n=r.get("late", 0))),
+                      (_("{name} · invalid signature", name=r["name"]), r.get("sig", 0), "var(--crit)", _("{name}: {n} with invalid OCSP signature", name=r["name"], n=r.get("sig", 0)))]
         h.append(f"<h3>{_('Discrepancies by CA')}</h3>" + svg_hbars(items))
 
     # 2. scope and method
