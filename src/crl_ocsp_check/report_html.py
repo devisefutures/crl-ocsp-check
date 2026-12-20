@@ -125,7 +125,7 @@ def svg_vbars(labels: list[str], values: list[float], color: str, *, log: bool =
     n = len(labels)
     if not n:
         return ""
-    ml, mb, mt = 52, 46, 16
+    ml, mb, mt = 66, 46, 16
     pw, ph = width - ml - 12, height - mb - mt
     vmax = max(values) or 1
     if log:
@@ -135,7 +135,7 @@ def svg_vbars(labels: list[str], values: list[float], color: str, *, log: bool =
     else:
         top, tv_ = _axis(vmax)
         scale = lambda v: ph * v / top
-        ticks = [(t, fmt.format(t)) for t in tv_]
+        ticks = [(t, loc(fmt.format(t))) for t in tv_]
     out = [f'<svg viewBox="0 0 {width} {height}" role="img">']
     for tv, tl in ticks:
         y = mt + ph - scale(tv)
@@ -144,6 +144,7 @@ def svg_vbars(labels: list[str], values: list[float], color: str, *, log: bool =
     out.append(f'<line class="axis" x1="{ml}" x2="{width - 8}" y1="{mt + ph}" y2="{mt + ph}"/>')
     slot = pw / n
     bw = min(46, slot * 0.7)
+    lstep = max(1, math.ceil(n / 12))
     for i, (lab, v) in enumerate(zip(labels, values)):
         x = ml + i * slot + (slot - bw) / 2
         h = scale(v)
@@ -151,12 +152,13 @@ def svg_vbars(labels: list[str], values: list[float], color: str, *, log: bool =
         tp = (tips[i] if tips else f"{lab}: {loc(fmt.format(v))}")
         out.append(f'<rect class="pt" x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{max(h, 0):.1f}" rx="3" '
                    f'fill="{color}" data-tip="{E(tp)}"/>')
-        if v:
+        if v and n <= 14:  # value labels only when there is room
             out.append(f'<text x="{x + bw / 2:.1f}" y="{y - 4:.1f}" text-anchor="middle" class="t1">{loc(fmt.format(v))}</text>')
-        rot = n > 9
-        lx, ly = x + bw / 2, mt + ph + 16
-        out.append(f'<text x="{lx:.1f}" y="{ly}" text-anchor="{"end" if rot else "middle"}" '
-                   + (f'transform="rotate(-40 {lx:.1f} {ly})"' if rot else "") + f'>{E(lab)}</text>')
+        if i % lstep == 0:  # thin out the category labels so that they stay readable
+            rot = n / lstep > 9
+            lx, ly = x + bw / 2, mt + ph + 16
+            out.append(f'<text x="{lx:.1f}" y="{ly}" text-anchor="{"end" if rot else "middle"}" '
+                       + (f'transform="rotate(-40 {lx:.1f} {ly})"' if rot else "") + f'>{E(lab)}</text>')
     out.append("</svg>")
     return "".join(out)
 
@@ -182,12 +184,15 @@ def svg_timeline(points: list[dict], width: int = 900) -> str:
         out.append(f'<line class="grid" x1="{ml}" x2="{width - 10}" y1="{y}" y2="{y}"/>'
                    f'<text x="{ml - 8}" y="{y + 4}" text-anchor="end" class="t1">{lab}</text>')
     # axis: months
+    months_total = (t1.year - t0.year) * 12 + t1.month - t0.month + 1
+    step = next((k for k in (1, 2, 3, 6, 12, 24, 36, 60) if months_total / k <= 9), 120)  # at most ~9 ticks
     m = dt.datetime(t0.year, t0.month, 1)
     while m <= t1 + dt.timedelta(days=31):
         x = ml + pw * (m - t0).total_seconds() / span
-        if ml <= x <= ml + pw:
+        if ml <= x <= ml + pw and (m.year * 12 + m.month - 1) % step == 0:
             out.append(f'<line class="grid" x1="{x:.1f}" x2="{x:.1f}" y1="{mt}" y2="{mt + lane_h * len(lanes)}"/>'
-                       f'<text x="{x:.1f}" y="{mt + lane_h * len(lanes) + 16}" text-anchor="middle">{m:%Y-%m}</text>')
+                       f'<text x="{x:.1f}" y="{mt + lane_h * len(lanes) + 16}" text-anchor="middle">'
+                       f'{m:%Y}{"" if step >= 12 else m.strftime("-%m")}</text>')
         m = dt.datetime(m.year + (m.month == 12), m.month % 12 + 1, 1)
     for p, t in zip(points, ts):
         li = [k for _l, k in lanes].index(p["lane"])
@@ -198,8 +203,9 @@ def svg_timeline(points: list[dict], width: int = 900) -> str:
             out.append(f'<g class="pt" data-tip="{E(tip)}"><circle cx="{x:.1f}" cy="{y}" r="11" fill="transparent"/>'
                        f'<path d="M{x:.1f} {y - 6}l6 6-6 6-6-6z" fill="var(--crit)" stroke="var(--surface)" stroke-width="2"/></g>')
         else:
-            out.append(f'<g class="pt" data-tip="{E(tip)}"><circle cx="{x:.1f}" cy="{y}" r="10" fill="transparent"/>'
-                       f'<circle cx="{x:.1f}" cy="{y}" r="4.5" fill="var(--s3)" stroke="var(--surface)" stroke-width="2"/></g>')
+            # many overlapping points: small and translucent, so that density stays visible
+            out.append(f'<g class="pt" data-tip="{E(tip)}"><circle cx="{x:.1f}" cy="{y}" r="7" fill="transparent"/>'
+                       f'<circle cx="{x:.1f}" cy="{y}" r="3" fill="var(--s3)" fill-opacity="0.3"/></g>')
     out.append("</svg>")
     return "".join(out)
 
@@ -256,7 +262,26 @@ def ca_status(r: dict) -> tuple[str, str]:
     return "b-ok", "✓ OK"
 
 
-def section_ca(r: dict, tol: float, idx: int) -> str:
+def case_box(x: dict, ref: str) -> str:
+    """Plain-facts explanation of the single largest date difference of a CA."""
+    d = int(x["time_diff_s"])
+    days = abs(d) // 86400
+    items = [
+        _("CRL: revoked on {t}, reason {r}.", t=x["crl_revocation_time"], r=x["crl_reason"]),
+        _("OCSP: status {s}, revocation date {t}, reason {r}.", s=x["ocsp_status"], t=x["ocsp_revocation_time"], r=x["ocsp_reason"]),
+        (_("The OCSP date is {d} days (about {y} years) after the CRL date.", d=nf(days), y=nf(days / 365.25, 1)) if d > 0 else
+         _("The OCSP date is {d} days (about {y} years) before the CRL date.", d=nf(days), y=nf(days / 365.25, 1)))
+        + (" " + _("This OCSP date is also after the date of this report ({ref}).", ref=ref[:10])
+           if ref and x["ocsp_revocation_time"] > ref else ""),
+        _("Both sources report this serial as revoked; they differ in the revocation date and reason.")
+        if "revocation_reason_mismatch" in x["problems"] else
+        _("Both sources report this serial as revoked; they differ in the revocation date."),
+    ]
+    return (f'<div class="card"><b>{_("Largest date difference — serial {serial}", serial=E(x["serial_hex"]))}</b>'
+            f'<ul>{"".join(f"<li>{E(i)}</li>" for i in items)}</ul></div>')
+
+
+def section_ca(r: dict, tol: float, idx: int, ref: str = "") -> str:
     name = r["name"]
     cls, lab = ca_status(r)
     parts = [f'<h2 id="ca-{E(name)}">{E(name)} <span class="badge {cls}">{lab}</span></h2>']
@@ -272,6 +297,14 @@ def section_ca(r: dict, tol: float, idx: int) -> str:
                  f'<div class="card kpi"><b style="color:var(--crit)">⚠ {nf(n_good)}</b><span>{_("revoked in the CRL but “good” in OCSP")}</span></div>'
                  f'<div class="card kpi"><b style="color:var(--s3)">{nf(n_time)}</b><span>{_("date differences &gt; {tol:g} s", tol=tol)}</span></div></div>')
 
+    if r.get("future"):
+        parts.append(f'<div class="card warnbox">{badge("fact")} '
+                     + _("{n} serials have status “revoked” in OCSP but a revocation date after the date of the OCSP response (latest: {mx}). "
+                         "The status field says revoked; only the date field is inconsistent.", n=nf(r["future"]), mx=r["future_max"])
+                     + f"<br>{badge('tbc')} "
+                     + _("How relying parties treat a revocation date in the future depends on their validation software; to be confirmed with the issuing entity.")
+                     + "</div>")
+
     # chart: histogram of the differences (all revoked), log scale
     hist = r["hist"]
     vals = [hist.get(k, 0) for k in HIST_BINS]
@@ -279,20 +312,30 @@ def section_ca(r: dict, tol: float, idx: int) -> str:
     parts.append(f"<h3>{_('Revocation date difference (OCSP − CRL), all revoked serials')}</h3>"
                  f'<p class="muted small">{_("Logarithmic scale: most coincide (0 s); the bars on the right are the differences to investigate.")}</p>')
     parts.append(svg_vbars(labels, vals, "var(--s1)", log=True, height=240))
-    parts.append(data_table(f"h{idx}", [(_("Difference"), False), (_("Serials"), True)], [[lb, f"{v}"] for lb, v in zip(labels, vals)]))
+    parts.append(data_table(f"h{idx}", [(_("Difference"), False), (_("Serials"), True)], [[lb, (nf(v), v)] for lb, v in zip(labels, vals)]))
 
     # by month
     months = sorted(r["monthly"])
     if months:
-        tot = [r["monthly"][m][0] for m in months]
-        pct = [100 * r["monthly"][m][1] / r["monthly"][m][0] for m in months]
-        parts.append(f"<h3>{_('By month of revocation')}</h3><p class=\"muted small\">{_('Revoked in each month (top) and % with any discrepancy (bottom).')}</p>")
-        parts.append(svg_vbars(months, tot, "var(--s1)", height=210))
-        parts.append(svg_vbars(months, pct, "var(--s3)", fmt="{:.1f}%", height=210,
-                               tips=[_("{m}: {bad} of {tot} with discrepancy ({p}%)", m=m, bad=r["monthly"][m][1], tot=r["monthly"][m][0], p=nf(p, 1))
-                                     for m, p in zip(months, pct)]))
-        parts.append(data_table(f"m{idx}", [(_("Month"), False), (_("Revoked"), True), (_("With discrepancy"), True), ("%", True)],
-                                [[m, f"{r['monthly'][m][0]}", f"{r['monthly'][m][1]}", nf(p, 2)] for m, p in zip(months, pct)]))
+        gran = "month" if len(months) <= 12 else "quarter" if len(months) <= 36 else "year"
+        per: dict[str, list[int]] = {}
+        for mth in months:
+            key = (mth if gran == "month" else f"{mth[:4]}-Q{(int(mth[5:7]) - 1) // 3 + 1}" if gran == "quarter" else mth[:4])
+            acc = per.setdefault(key, [0, 0])
+            acc[0] += r["monthly"][mth][0]
+            acc[1] += r["monthly"][mth][1]
+        plabels = sorted(per)
+        tot = [per[k][0] for k in plabels]
+        pct = [100 * per[k][1] / per[k][0] for k in plabels]
+        head = {"month": _("By month of revocation"), "quarter": _("By quarter of revocation"), "year": _("By year of revocation")}[gran]
+        parts.append(f"<h3>{head}</h3><p class=\"muted small\">{_('Serials revoked in each period (CRL revocation date).')}</p>")
+        parts.append(svg_vbars(plabels, tot, "var(--s1)", height=210))
+        parts.append(f"<p class=\"muted small\">{_('Percentage of those serials with at least one discrepancy (serials with discrepancy ÷ serials revoked in the period).')}</p>")
+        parts.append(svg_vbars(plabels, pct, "var(--s3)", fmt="{:.1f}%", height=210,
+                               tips=[_("{m}: {bad} of {tot} with discrepancy ({p}%)", m=k, bad=per[k][1], tot=per[k][0], p=nf(p, 1))
+                                     for k, p in zip(plabels, pct)]))
+        parts.append(data_table(f"m{idx}", [(_("Period"), False), (_("Revoked"), True), (_("With discrepancy"), True), ("%", True)],
+                                [[k, (nf(per[k][0]), per[k][0]), (nf(per[k][1]), per[k][1]), (nf(p, 2), p)] for k, p in zip(plabels, pct)]))
 
     # timeline
     good_rows = [x for x in bad_rows if "ocsp_good" in x["problems"]]
@@ -331,7 +374,7 @@ def section_ca(r: dict, tol: float, idx: int) -> str:
         days = sorted(byday, key=lambda k: -(byday[k][0] * 100 + byday[k][1]))[:15]
         parts.append(f'<details><summary>{_("Days with most cases (top {n})", n=len(days))}</summary><div class="in">'
                      + table(f"d{idx}", [(_("Day"), False), ("good", True), (_("Date diff. > 10 s"), True)],
-                             [[d, f"{byday[d][0]}", f"{byday[d][1]}"] for d in days], False, False) + "</div></details>")
+                             [[d, (nf(byday[d][0]), byday[d][0]), (nf(byday[d][1]), byday[d][1])] for d in days], False, False) + "</div></details>")
 
     # serious findings
     serious = [x for x in bad_rows if x["problems"] != "revocation_time_mismatch"]
@@ -340,7 +383,7 @@ def section_ca(r: dict, tol: float, idx: int) -> str:
                      f'<div class="card warnbox">{badge("fact")} '
                      + _("These serials are listed in the CRL as revoked and the OCSP responder does not return them as revoked.")
                      + f'<br>{badge("tbc")} '
-                     + _("Cause (for example, delay or failure in propagating the revocation to OCSP) and whether it has already been fixed: only the issuing entity can confirm.")
+                     + _("The cause is not determined by this tool (it only compares CRL and OCSP data); only the issuing entity can explain it.")
                      + "</div>")
         parts.append(table(f"g{idx}", [(_("Serial (hex)"), False), (_("Problem"), False), (_("Revoked in CRL"), False), (_("Reason"), False),
                                        ("OCSP", False), (_("Detail"), False)],
@@ -350,15 +393,15 @@ def section_ca(r: dict, tol: float, idx: int) -> str:
     # date differences
     tdiffs = [x for x in bad_rows if x["time_diff_s"] != "" and "revocation_time_mismatch" in x["problems"]]
     if tdiffs:
-        parts.append(f"<h3>{_('Revocation date differences above {tol:g} s ({n})', tol=tol, n=len(tdiffs))}</h3>"
+        parts.append(f"<h3>{_('Revocation date differences above {tol:g} s ({n})', tol=tol, n=nf(len(tdiffs)))}</h3>"
                      f'<div class="card">{badge("fact")} '
                      + _("A positive sign = OCSP reports a later date than the CRL. Largest difference: {tmax:+d} s.", tmax=r["tmax"])
-                     + f"<br>{badge('int')} "
-                     + _("A delay of a few seconds is compatible with OCSP recording the time of processing and the CRL that of the request;")
-                     + f" {badge('tbc')} " + _("with the issuing entity.") + "</div>")
-        parts.append(table(f"b{idx}", [(_("Bucket"), False), (_("Serials"), True)], [[_(k), f"{r['tbuckets'][k]}"] for k in BUCKETS if k in r["tbuckets"]],
+                     + f"<br>{badge('tbc')} "
+                     + _("The cause of the differences is not determined by this tool; only the issuing entity can explain it.") + "</div>")
+        parts.append(table(f"b{idx}", [(_("Bucket"), False), (_("Serials"), True)], [[_(k), (nf(r['tbuckets'][k]), r['tbuckets'][k])] for k in BUCKETS if k in r["tbuckets"]],
                            False, False))
         top = sorted(tdiffs, key=lambda x: -abs(int(x["time_diff_s"])))[:MAX_LIST]
+        parts.append(case_box(top[0], ref))
         title = (_("Full list ({n} serials, sortable)", n=len(tdiffs)) if len(top) == len(tdiffs) else
                  _("Largest {k} of {n} serials, sortable (full list in discrepancies.csv)", k=len(top), n=len(tdiffs)))
         parts.append(f'<details><summary>{title}</summary><div class="in">'
@@ -379,7 +422,7 @@ def _crls_used(r: dict) -> str:
     for i in r["info"]:
         m = re.match(r"CRL .*?: (.*?) · thisUpdate (\S{16})", i)
         if m:
-            out.append(f"{m.group(1)} ({m.group(2)})")
+            out.append(f"{re.sub(r'^\d+', lambda d: nf(int(d.group())), m.group(1))} ({m.group(2)})")
     return "; ".join(out)
 
 
@@ -419,7 +462,7 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
              + "</li></ul></div>")
     rows0 = []
     for r in results:
-        rows0.append([r["name"], f"{r['total']}", f"{r['checked']}",
+        rows0.append([r["name"], (nf(r['total']), r['total']), (nf(r['checked']), r['checked']),
                       nf(100 * r['checked'] / max(1, r['total']), 1) + "%", _crls_used(r) or "—"])
     h.append(table("enq", [("CA", False), (_("In the CRL"), True), (_("Tested"), True), (_("Coverage"), True), (_("CRLs used (no. of serials; issued)"), False)],
                    rows0, False, False))
@@ -438,8 +481,9 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
     for r in results:
         cls, lab = ca_status(r)
         g = sum(1 for x in r["rows"] if "ocsp_good" in x["problems"])
-        rows.append([f"{r['name']}", f"{r['total']}", f"{r['checked']}", f"{r['counts'].get('ok', 0)}", f"{g}",
-                     f"{r['counts'].get('revocation_time_mismatch', 0)}", lab])
+        rows.append([f"{r['name']}", (nf(r['total']), r['total']), (nf(r['checked']), r['checked']),
+                     (nf(r['counts'].get('ok', 0)), r['counts'].get('ok', 0)), (nf(g), g),
+                     (nf(r['counts'].get('revocation_time_mismatch', 0)), r['counts'].get('revocation_time_mismatch', 0)), lab])
     h.append(table("res", [("CA", False), (_("In the CRL"), True), (_("Tested"), True), ("OK", True), (_("good in OCSP"), True),
                            (_("Date diff."), True), (_("Status"), False)], rows, False, True))
     if len(results) > 1:
@@ -464,7 +508,7 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
 
     # 3. per CA
     for i, r in enumerate(results):
-        h.append(section_ca(r, tol, i))
+        h.append(section_ca(r, tol, i, meta["started"]))
 
     h.append('<p class="muted small" style="margin-top:40px">'
              + _("Tool <code>crl-ocsp-check</code>. Interpretations marked “To be confirmed” are hypotheses, not conclusions.") + "</p>")

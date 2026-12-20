@@ -39,5 +39,5 @@ def nf(v, dec: int = 0) -> str:
 
 
 def loc(s: str) -> str:
-    """Localise the decimal separator of a string that is a plain number (pt-PT: comma)."""
-    return s.replace(".", ",") if _lang == "pt" else s
+    """Localise the separators of a string that is a plain number (pt-PT: 1 234,5)."""
+    return s.translate({ord(","): "\u00a0", ord("."): ","}) if _lang == "pt" else s

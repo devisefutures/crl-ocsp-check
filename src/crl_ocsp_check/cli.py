@@ -581,7 +581,7 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
     load_base = base
     res = {"name": name, "warnings": [], "info": [], "fatal": None, "total": 0, "checked": 0,
            "counts": {}, "rows": [], "ocsp_url": None, "tbuckets": {}, "tmax": 0,
-           "monthly": {}, "hist": {}, "per_min": {}, "partial": False, "ts_min": "", "ts_max": "", "ts_n": 0}
+           "monthly": {}, "hist": {}, "per_min": {}, "partial": False, "future": 0, "future_max": "", "ts_min": "", "ts_max": "", "ts_n": 0}
     try:
         issuer = load_cert(ca["issuer_cert"], base)
         revoked = collect_revoked(ca, issuer, load_base, res["warnings"], res["info"])
@@ -718,6 +718,9 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
         o = r["ocsp"]
         probs = classify(e, o)
         res["checked"] += 1
+        if o.get("status") == "revoked" and o.get("time", "") > (r.get("ts") or iso(utcnow())):
+            res["future"] += 1  # OCSP revocation date after the moment the response was obtained
+            res["future_max"] = max(res["future_max"], o["time"])
         m = res["monthly"].setdefault(iso(e["time"])[:7], [0, 0])
         m[0] += 1
         m[1] += 1 if probs else 0
