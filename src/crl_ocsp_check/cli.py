@@ -415,24 +415,44 @@ class OcspChecker:
             self._signers[key] = err
         return err
 
+    def _is_responder(self, c: x509.Certificate, resp: ocsp.OCSPResponse) -> bool:
+        """Does `c` match the responderID of the response (by key hash or by name)?"""
+        if resp.responder_key_hash is not None:
+            return self._key_hash(c) == resp.responder_key_hash
+        try:
+            return c.subject == resp.responder_name
+        except Exception:  # noqa: BLE001
+            return False
+
     def _verify_response(self, resp: ocsp.OCSPResponse) -> str | None:
         signer_pub = None
-        # Signer: the CA itself or a delegated responder included in the response.
-        for c in resp.certificates:
-            if c.fingerprint(hashes.SHA256()) == self.issuer.fingerprint(hashes.SHA256()):
+        issuer_fp = self.issuer.fingerprint(hashes.SHA256())
+        # The signer is the certificate named by the responderID: the CA itself or a delegated
+        # responder. Other certificates in the response (e.g. the CA's own, as chain) are not the signer.
+        named = [c for c in resp.certificates if self._is_responder(c, resp)]
+        if named:
+            c = named[0]
+            if c.fingerprint(hashes.SHA256()) == issuer_fp:
                 signer_pub = self.issuer.public_key()
-                break
-        if signer_pub is None:
-            for c in resp.certificates:
+            else:
+                err = self._signer_ok(c)
+                if err:
+                    return err
+                signer_pub = c.public_key()
+        elif resp.responder_key_hash == self.key_hash or (resp.responder_key_hash is None and resp.responder_name == self.issuer.subject):
+            signer_pub = self.issuer.public_key()  # signed directly by the CA
+        else:
+            last = _("OCSP response signer not found in the response")
+            for c in resp.certificates:  # responderID not matched by any certificate: try delegated ones
+                if c.fingerprint(hashes.SHA256()) == issuer_fp:
+                    continue
                 err = self._signer_ok(c)
                 if err is None:
                     signer_pub = c.public_key()
                     break
                 last = err
             if signer_pub is None:
-                if resp.certificates:
-                    return last
-                signer_pub = self.issuer.public_key()  # signed directly by the CA
+                return last
         try:
             params = getattr(resp, "signature_algorithm_parameters", None)
             verify_signature(signer_pub, resp.signature, resp.tbs_response_bytes,
