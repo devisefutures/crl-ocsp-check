@@ -53,6 +53,15 @@ def utcnow() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc)
 
 
+def utc_attr(obj, name: str):
+    """Timezone-aware attribute (cryptography >= 42: ``<name>_utc``); falls back to the naive one only
+    when the library has no ``_utc`` variant (``x or x.name`` would also touch the deprecated property
+    whenever the value is None, e.g. an OCSP response without nextUpdate)."""
+    if hasattr(obj, name + "_utc"):
+        return getattr(obj, name + "_utc")
+    return getattr(obj, name)
+
+
 def aware(t: dt.datetime | None) -> dt.datetime | None:
     if t is None:
         return None
@@ -271,7 +280,7 @@ def load_and_check_crl(src: dict, key: str, issuer: x509.Certificate, base: Path
         raise ValueError(_("invalid CRL signature for the given CA certificate ({label})", label=label))
     if crl.issuer != issuer.subject:
         raise ValueError(_("CRL issuer differs from the CA certificate subject ({label})", label=label))
-    nxt = aware(getattr(crl, "next_update_utc", None) or crl.next_update)
+    nxt = aware(utc_attr(crl, "next_update"))
     if nxt is None:
         warnings.append(_("CRL has no nextUpdate ({label})", label=label))
     elif nxt < utcnow():
@@ -307,7 +316,7 @@ def crl_entries(crl) -> dict[int, dict]:
             rsn = e.extensions.get_extension_for_class(x509.CRLReason).value.reason
         except x509.ExtensionNotFound:
             rsn = None
-        t = getattr(e, "revocation_date_utc", None) or e.revocation_date
+        t = utc_attr(e, "revocation_date")
         out[e.serial_number] = {"serial": e.serial_number, "time": aware(t), "reason": rsn}
     return out
 
@@ -326,7 +335,7 @@ def collect_revoked(ca: dict, issuer: x509.Certificate, base: Path, warnings: li
         entries = crl_entries(crl)
         label = src.get("crl_url") or src.get("crl_file")
         info.append(_("CRL {label}: {n} serials · no. {num} · thisUpdate {tu}", label=label, n=len(entries),
-                      num=crl_number(crl), tu=iso(getattr(crl, "last_update_utc", None) or crl.last_update)))
+                      num=crl_number(crl), tu=iso(utc_attr(crl, "last_update"))))
         if src.get("delta_url") or src.get("delta_file"):
             d = load_and_check_crl(src, "delta", issuer, base, warnings, delta=True)
             ind = d.extensions.get_extension_for_class(x509.DeltaCRLIndicator).value.crl_number
@@ -346,12 +355,12 @@ def collect_revoked(ca: dict, issuer: x509.Certificate, base: Path, warnings: li
                     entries.pop(e.serial_number, None)
                     removed += 1
                 else:
-                    t = getattr(e, "revocation_date_utc", None) or e.revocation_date
+                    t = utc_attr(e, "revocation_date")
                     entries[e.serial_number] = {"serial": e.serial_number, "time": aware(t), "reason": rsn}
                     de[e.serial_number] = 1
             info.append(_("  delta no. {num}: {added} added/changed, {removed} removed (thisUpdate {tu})",
                           num=delta_n, added=len(de), removed=removed,
-                          tu=iso(getattr(d, "last_update_utc", None) or d.last_update)))
+                          tu=iso(utc_attr(d, "last_update"))))
         dup = revoked.keys() & entries.keys()
         if dup:
             warnings.append(_("{n} serials repeated across partitions ({label})", n=len(dup), label=label))
@@ -399,8 +408,8 @@ class OcspChecker:
         try:
             cert.verify_directly_issued_by(self.issuer)
             now = utcnow()
-            nb = aware(getattr(cert, "not_valid_before_utc", None) or cert.not_valid_before)
-            na = aware(getattr(cert, "not_valid_after_utc", None) or cert.not_valid_after)
+            nb = aware(utc_attr(cert, "not_valid_before"))
+            na = aware(utc_attr(cert, "not_valid_after"))
             if not nb <= now <= na:
                 err = _("responder certificate outside its validity period")
             else:
@@ -482,15 +491,15 @@ class OcspChecker:
         if sig_err:
             out["sig_error"] = sig_err
         now = utcnow()
-        this_u = aware(getattr(resp, "this_update_utc", None) or resp.this_update)
-        next_u = aware(getattr(resp, "next_update_utc", None) or resp.next_update)
+        this_u = aware(utc_attr(resp, "this_update"))
+        next_u = aware(utc_attr(resp, "next_update"))
         if this_u and this_u > now + self.skew:
             out["stale"] = _("thisUpdate in the future ({t})", t=iso(this_u))
         elif next_u and next_u < now - self.skew:
             out["stale"] = _("response expired (nextUpdate {t})", t=iso(next_u))
         out["status"] = resp.certificate_status.name.lower()
         if resp.certificate_status == ocsp.OCSPCertStatus.REVOKED:
-            rt = getattr(resp, "revocation_time_utc", None) or resp.revocation_time
+            rt = utc_attr(resp, "revocation_time")
             out["time"] = iso(rt)
             out["reason"] = reason_name(resp.revocation_reason)
         return out
