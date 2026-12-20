@@ -478,6 +478,9 @@ class OcspChecker:
 
 # ------------------------------------------------------------------ comparison
 FUTURE = "ocsp_future_revocation_time"
+LATE = "ocsp_revocation_over_24h"  # |OCSP revocationTime - CRL date| > 24 h: lack of compliance (EN 319 411-1 REV-6.2.4-03A/03C)
+LATE_LIMIT = 24 * 3600
+LATE_BUCKETS = [(7 * 86400, "24 h–7 days"), (30 * 86400, "7–30 days"), (365 * 86400, "30 days–1 year"), (float("inf"), "over 1 year")]
 
 
 def classify(entry: dict, o: dict, ref: str | None = None) -> list[str]:
@@ -504,6 +507,8 @@ def classify(entry: dict, o: dict, ref: str | None = None) -> list[str]:
             diff = float("inf")
         if diff > TIME_TOLERANCE:
             problems.append("revocation_time_mismatch")
+            if LATE_LIMIT < diff < float("inf"):
+                problems.append(LATE)
         if o.get("reason") != reason_name(entry["reason"]):
             problems.append("revocation_reason_mismatch")
     return problems
@@ -588,7 +593,8 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
     res = {"name": name, "warnings": [], "info": [], "fatal": None, "total": 0, "checked": 0,
            "counts": {}, "rows": [], "ocsp_url": None, "tbuckets": {}, "tmax": 0,
            "monthly": {}, "hist": {}, "per_min": {}, "partial": False, "future": 0, "future_max": "", "ocsp_revoked": 0,
-           "future_by_ocsp_year": {}, "future_by_crl_year": {}, "ts_min": "", "ts_max": "", "ts_n": 0}
+           "future_by_ocsp_year": {}, "future_by_crl_year": {},
+           "status_by_crl_year": {}, "late": 0, "late_before": 0, "late_future": 0, "late_buckets": {}, "late_by_crl_year": {}, "late_max_s": 0, "ts_min": "", "ts_max": "", "ts_n": 0}
     try:
         issuer = load_cert(ca["issuer_cert"], base)
         revoked = collect_revoked(ca, issuer, load_base, res["warnings"], res["info"])
@@ -756,6 +762,18 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
             b = bucket(td)
             res["tbuckets"][b] = res["tbuckets"].get(b, 0) + 1
             res["tmax"] = max(res["tmax"], td, key=abs)
+        if "ocsp_good" in probs or "ocsp_unknown" in probs:
+            y = iso(e["time"])[:4]
+            res["status_by_crl_year"][y] = res["status_by_crl_year"].get(y, 0) + 1
+        if LATE in probs and td is not None:
+            res["late"] += 1
+            res["late_before"] += 1 if td < 0 else 0
+            res["late_future"] += 1 if FUTURE in probs else 0
+            lb = next(label for lim, label in LATE_BUCKETS if abs(td) <= lim)
+            res["late_buckets"][lb] = res["late_buckets"].get(lb, 0) + 1
+            y = iso(e["time"])[:4]
+            res["late_by_crl_year"][y] = res["late_by_crl_year"].get(y, 0) + 1
+            res["late_max_s"] = max(res["late_max_s"], abs(td))
         res["rows"].append({
             "ca": name, "serial_hex": r["serial"], "problems": ";".join(probs),
             "crl_revocation_time": r["crl_time"], "crl_reason": r["crl_reason"],
@@ -816,21 +834,40 @@ def write_reports(results: list[dict], out_dir: Path, started: dt.datetime) -> N
         bad = len(r["rows"])
         state = _("ERROR: {e}", e=r["fatal"]) if r["fatal"] else ("OK" if not bad else _("DISCREPANCIES"))
         L.append(f"| {r['name']} | {r['total']} | {r['checked']} | {r['counts'].get('ok', 0)} | {bad} | {state} |")
-    if any(r.get("future") for r in results):
-        L += ["", "## " + _("SERIOUS ERROR: OCSP revocation date in the future"), "",
-              _("OCSP reports status revoked but a revocationTime after the date of the response (RFC 6960, 2.4: the time at which the certificate was revoked)."), "",
-              "| " + " | ".join([_("CA"), _("Revoked in OCSP"), _("With a future date"), "%", _("Latest date")]) + " |",
-              "|---|---:|---:|---:|---|"]
-        for r in results:
-            if r.get("future"):
-                L.append(f"| {r['name']} | {r['ocsp_revoked']} | {r['future']} | "
-                         f"{loc(f'{100 * r['future'] / max(1, r['ocsp_revoked']):.1f}')} | {r['future_max']} |")
-        years = sorted({y for r in results for y in r["future_by_ocsp_year"]})
-        L += ["", "| " + " | ".join([_("Year of the OCSP date")] + [r["name"] for r in results] + [_("Total")]) + " |",
-              "|---|" + "---:|" * (len(results) + 1)]
+    def yr_table(key: str, first: str) -> list[str]:
+        years = sorted({y for r in results for y in r[key]})
+        out = ["", "| " + " | ".join([first] + [r["name"] for r in results] + [_("Total")]) + " |", "|---|" + "---:|" * (len(results) + 1)]
         for y in years:
-            vals = [r["future_by_ocsp_year"].get(y, 0) for r in results]
-            L.append(f"| {y} | " + " | ".join(str(v) for v in vals) + f" | {sum(vals)} |")
+            vals = [r[key].get(y, 0) for r in results]
+            out.append(f"| {y} | " + " | ".join(str(v) for v in vals) + f" | {sum(vals)} |")
+        return out
+
+    def pct(a: int, b: int) -> str:
+        return loc(f"{100 * a / max(1, b):.1f}")
+
+    L += ["", "## " + _("SERIOUS ERROR: different status in the CRL and in OCSP"), "",
+          _("Serials revoked in the CRL for which OCSP answers good or unknown (EN 319 411-1, CSS-6.3.10-08 and -09)."), "",
+          "| " + " | ".join([_("CA"), _("Tested"), "good", "unknown", "%"]) + " |", "|---|---:|---:|---:|---:|"]
+    for r in results:
+        g, u = r["counts"].get("ocsp_good", 0), r["counts"].get("ocsp_unknown", 0)
+        L.append(f"| {r['name']} | {r['checked']} | {g} | {u} | {pct(g + u, r['checked'])} |")
+    L += yr_table("status_by_crl_year", _("Year of the CRL revocation date"))
+    L += ["", "## " + _("SERIOUS ERROR: OCSP revocation date in the future"), "",
+          _("OCSP reports status revoked but a revocationTime after the date of the response (RFC 6960, 2.4: the time at which the certificate was revoked)."), "",
+          "| " + " | ".join([_("CA"), _("Revoked in OCSP"), _("With a future date"), "%", _("Latest date")]) + " |", "|---|---:|---:|---:|---|"]
+    for r in results:
+        L.append(f"| {r['name']} | {r['ocsp_revoked']} | {r['future']} | {pct(r['future'], r['ocsp_revoked'])} | {r['future_max'] or '—'} |")
+    L += yr_table("future_by_ocsp_year", _("Year of the OCSP date"))
+    L += ["", "## " + _("LACK OF COMPLIANCE: difference over 24 hours between the CRL date and the OCSP revocation time"), "",
+          _("EN 319 411-1, REV-6.2.4-03A and -03C: the 24 hour maximum delay applies to both CRL and OCSP."), "",
+          "| " + " | ".join([_("CA"), _("Revoked in OCSP"), _("Over 24 h"), "%", _("OCSP earlier than CRL"), _("Of which future date"), _("Largest difference (days)")]) + " |",
+          "|---|---:|---:|---:|---:|---:|---:|"]
+    for r in results:
+        L.append(f"| {r['name']} | {r['ocsp_revoked']} | {r['late']} | {pct(r['late'], r['ocsp_revoked'])} | {r['late_before']} | {r['late_future']} | {r['late_max_s'] // 86400} |")
+    L += ["", "| " + " | ".join([_("Difference")] + [r["name"] for r in results]) + " |", "|---|" + "---:|" * len(results)]
+    for _lim, label in LATE_BUCKETS:
+        L.append(f"| {_(label)} | " + " | ".join(str(r["late_buckets"].get(label, 0)) for r in results) + " |")
+    L += yr_table("late_by_crl_year", _("Year of the CRL revocation date"))
     for r in results:
         L += ["", f"## {r['name']}", ""]
         if r["fatal"]:
@@ -849,7 +886,7 @@ def write_reports(results: list[dict], out_dir: Path, started: dt.datetime) -> N
                   "| " + _("Difference") + " | " + _("Serials") + " |", "|---|---:|"]
             L += [f"| {_(label)} | {r['tbuckets'][label]} |" for _lim, label in TIME_BUCKETS if label in r["tbuckets"]]
             L.append("")
-        serious = [x for x in r["rows"] if set(x["problems"].split(";")) - {"revocation_time_mismatch", "revocation_reason_mismatch", FUTURE}]
+        serious = [x for x in r["rows"] if set(x["problems"].split(";")) - {"revocation_time_mismatch", "revocation_reason_mismatch", FUTURE, LATE}]
         if serious:
             L += ["", "### " + _("Revoked in the CRL but not as `revoked` in OCSP ({n})", n=len(serious)), "",
                   "| " + " | ".join([_("Serial (hex)"), _("Problem"), _("Revoked in CRL"), _("CRL reason"),

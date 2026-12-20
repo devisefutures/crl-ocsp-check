@@ -25,6 +25,18 @@ def test_future_revocation_time_is_flagged():
     assert cli.FUTURE not in cli.classify(entry(), o, "2031-01-01T00:00:00Z")  # relative to the response time
 
 
+def test_over_24h_is_flagged_in_both_directions():
+    e = entry()
+    t0 = cli.iso(e["time"])
+    import datetime as dt
+    t = dt.datetime.strptime(t0, "%Y-%m-%dT%H:%M:%SZ")
+    f = lambda d: (t + d).strftime("%Y-%m-%dT%H:%M:%SZ")
+    ok = {"status": "revoked", "reason": cli.reason_name(e["reason"])}
+    assert cli.LATE not in cli.classify(e, {**ok, "time": f(dt.timedelta(hours=24))}, "2030-01-01T00:00:00Z")
+    assert cli.LATE in cli.classify(e, {**ok, "time": f(dt.timedelta(hours=24, seconds=1))}, "2030-01-01T00:00:00Z")
+    assert cli.LATE in cli.classify(e, {**ok, "time": f(-dt.timedelta(days=3))}, "2030-01-01T00:00:00Z")
+
+
 def test_error_short_circuits():
     assert cli.classify(entry(), {"status": "error", "error": "x"}) == ["ocsp_error"]
 
