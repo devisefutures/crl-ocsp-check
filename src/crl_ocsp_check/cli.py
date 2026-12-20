@@ -683,10 +683,13 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
         return e, o
 
     rows: list[dict] = []
-    live: dict[str, int] = {}
+    live: dict[str, int] = {}  # serials per problem type (one serial may have several types)
+    nbad = [0]  # serials with at least one problem: counted once each
     for e in entries:  # resume: progress includes what was already saved
         if e["serial"] in done:
-            for p in classify(e, done[e["serial"]]["ocsp"], done[e["serial"]].get("ts")) or ["ok"]:
+            probs0 = classify(e, done[e["serial"]]["ocsp"], done[e["serial"]].get("ts"))
+            nbad[0] += 1 if probs0 else 0
+            for p in probs0 or ["ok"]:
                 live[p] = live.get(p, 0) + 1
     t0 = time.monotonic()
     last = [t0]
@@ -706,7 +709,7 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
         bad = {k: v for k, v in live.items() if k != "ok"}
         print(f"[{dt.datetime.now():%H:%M:%S}] {name}: {n + already}/{len(entries)} "
               f"({loc(f'{100 * (n + already) / max(1, len(entries)):.1f}')}%) · OK {live.get('ok', 0)} · "
-              + _("discrepancies {n}", n=sum(bad.values())) + (f" {bad}" if bad else "")
+              + _("discrepancies {n}", n=nbad[0]) + (f" {bad}" if bad else "")
               + " · " + _("{rate} requests/s", rate=loc(f"{rate:.1f}"))
               + (_(" (limit {lim:g}/s, slowed down)", lim=limiter.rps) if throttle and limiter.rps < args.rps else "")
               + " · " + _("~{h}h{m:02d}m left", h=int(eta // 3600), m=int(eta % 3600 // 60)),
@@ -715,7 +718,7 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
     if already and not args.quiet:
         bad0 = {k: v for k, v in live.items() if k != "ok"}
         print(_("[{name}] resuming: {done} already done (OK {ok}, discrepancies {bad})",
-                name=name, done=already, ok=live.get("ok", 0), bad=sum(bad0.values()))
+                name=name, done=already, ok=live.get("ok", 0), bad=nbad[0])
               + (f" {bad0}" if bad0 else "") + _(", {todo} to do", todo=total_todo), flush=True)
     with ckpt.open("a") as f, ThreadPoolExecutor(max_workers=args.workers) as ex:
         futs = [ex.submit(work, e) for e in todo]
@@ -729,7 +732,9 @@ def process_ca(ca: dict, args, base: Path, out_dir: Path) -> dict:
                     f.write(json.dumps(rec) + "\n")
                     f.flush()
                     done[e["serial"]] = rec
-                    for p in classify(e, o, rec["ts"]) or ["ok"]:
+                    probs1 = classify(e, o, rec["ts"])
+                    nbad[0] += 1 if probs1 else 0
+                    for p in probs1 or ["ok"]:
                         live[p] = live.get(p, 0) + 1
                     if throttle:
                         throttle.record(o.get("status") == "error")
