@@ -244,4 +244,7 @@ PT: dict[str, str] = {
     "This tool does not determine it. Only the issuing entity can explain why the responder's certificate was not issued by the CA concerned.": "Esta ferramenta não a determina. Só a entidade emissora pode explicar porque o certificado do responder não foi emitido pela CA em causa.",
     "{name} · invalid signature": "{name} · assinatura inválida",
     "{name}: {n} with invalid OCSP signature": "{name}: {n} com assinatura OCSP inválida",
+    "⚠ Not checked: {n} serials without a valid OCSP result ({cas}).": "⚠ Não verificados: {n} serials sem resultado OCSP válido ({cas}).",
+    "{e} connection errors, {u} not yet tested": "{e} erros de ligação, {u} ainda não testados",
+    "Serials not yet tested were added to the CRL after the last test (or the run was interrupted). Run crl-ocsp-check again with --resume (same command, same --out-dir): only these serials are queried and the report is regenerated with everything.": "Os serials ainda não testados foram acrescentados à CRL depois do último teste (ou a execução foi interrompida). Volta a correr o crl-ocsp-check com --resume (o mesmo comando, o mesmo --out-dir): só estes serials são consultados e o relatório é regenerado com tudo.",
 }

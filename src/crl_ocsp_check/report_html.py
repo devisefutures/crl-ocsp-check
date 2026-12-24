@@ -641,11 +641,11 @@ def write(results: list[dict], out_dir: Path, meta: dict) -> Path:
              f'<div class="card kpi"><b style="color:var(--crit)">{nf(tot_late)}</b><span>{_("difference &gt; 24 h (lack of compliance)")}</span></div>'
              f'<div class="card kpi"><b style="color:var(--crit)">⚠ {nf(tot_sig)}</b><span>{_("OCSP signature / responder not valid")}</span></div>'
              f'<div class="card kpi"><b style="color:var(--s3)">{nf(tot_time)}</b><span>{_("date differences &gt; {tol:g} s", tol=tol)}</span></div></div>')
-    err_ca = [(r["name"], r["counts"].get("ocsp_error", 0) + r.get("untested", 0)) for r in results if r["counts"].get("ocsp_error", 0) + r.get("untested", 0)]
+    err_ca = [(r["name"], r["counts"].get("ocsp_error", 0), r.get("untested", 0)) for r in results if r["counts"].get("ocsp_error", 0) + r.get("untested", 0)]
     if err_ca:
-        h.append('<div class="card warnbox"><b>' + _("⚠ Connection errors: {n} serials were NOT checked ({cas}).", n=nf(sum(k for _n, k in err_ca)),
-                 cas=", ".join(f"{E(n)}: {nf(k)}" for n, k in err_ca)) + "</b><br>"
-                 + _("Run crl-ocsp-check again with --resume (same command, same --out-dir) to retry them; the report is regenerated with the results obtained.") + "</div>")
+        h.append('<div class="card warnbox"><b>' + _("⚠ Not checked: {n} serials without a valid OCSP result ({cas}).", n=nf(sum(e + u for _n, e, u in err_ca)),
+                 cas=", ".join(f"{E(n)}: " + _("{e} connection errors, {u} not yet tested", e=nf(e), u=nf(u)) for n, e, u in err_ca)) + "</b><br>"
+                 + _("Serials not yet tested were added to the CRL after the last test (or the run was interrupted). Run crl-ocsp-check again with --resume (same command, same --out-dir): only these serials are queried and the report is regenerated with everything.") + "</div>")
     if tot_good or tot_future or tot_late or tot_sig:
         h.append(f'<div class="card warnbox">' + _("See “Findings and their grounds” at the start of the report: serious errors (different status in CRL and OCSP; revocation with a date in the future; invalid OCSP signature) and lack of compliance (difference over 24 hours).") + "</div>")
     if tot_good:

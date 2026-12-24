@@ -919,11 +919,11 @@ def write_reports(results: list[dict], out_dir: Path, started: dt.datetime) -> N
             for why, n in sorted(r["sig_reasons"].items(), key=lambda kv: -kv[1]):
                 L.append(f"| {r['name']} | {why.replace('|', '/')} | {n} |")
         L += yr_table("sig_by_crl_year", _("Year of the CRL revocation date"))
-    errs = [(r["name"], r["counts"].get("ocsp_error", 0) + r.get("untested", 0)) for r in results if r["counts"].get("ocsp_error", 0) + r.get("untested", 0)]
+    errs = [(r["name"], r["counts"].get("ocsp_error", 0), r.get("untested", 0)) for r in results if r["counts"].get("ocsp_error", 0) + r.get("untested", 0)]
     if errs:
-        L += ["", "## " + _("CONNECTION ERRORS: serials not checked"), "",
-              _("Some OCSP requests failed (connection or responder errors). These serials were not checked: run crl-ocsp-check again with --resume to retry them."), "",
-              "| " + " | ".join([_("CA"), _("Serials with error")]) + " |", "|---|---:|"] + [f"| {n} | {k} |" for n, k in errs]
+        L += ["", "## " + _("SERIALS NOT CHECKED"), "",
+              _("These serials have no valid OCSP result: the OCSP request failed (connection or responder errors), or the serial was added to the CRL after the last test, or the run was interrupted. Run crl-ocsp-check again with --resume (same command, same --out-dir): only these serials are queried."), "",
+              "| " + " | ".join([_("CA"), _("Connection errors"), _("Not yet tested")]) + " |", "|---|---:|---:|"] + [f"| {n} | {e} | {u} |" for n, e, u in errs]
     for r in results:
         L += ["", f"## {r['name']}", ""]
         if r["fatal"]:
@@ -1071,16 +1071,16 @@ def main(argv=None) -> int:
             "cas_configured": n_cas_cfg, "lang": known.lang})
         print(_("HTML report: {p}", p=out_dir / "report.html"), file=sys.stderr)
     print((out_dir / "summary.md").read_text())
-    errs = [(r["name"], r["counts"].get("ocsp_error", 0) + r.get("untested", 0)) for r in results if r["counts"].get("ocsp_error", 0) + r.get("untested", 0)]
+    errs = [(r["name"], r["counts"].get("ocsp_error", 0), r.get("untested", 0)) for r in results if r["counts"].get("ocsp_error", 0) + r.get("untested", 0)]
     if errs:
         bold = "\033[1;31m" if sys.stdout.isatty() else ""
         end = "\033[0m" if sys.stdout.isatty() else ""
         bar = "=" * 78
-        print(f"\n{bold}{bar}\n" + _("⚠ CONNECTION ERRORS: {n} serials were NOT checked", n=sum(k for _n, k in errs))
+        print(f"\n{bold}{bar}\n" + _("⚠ NOT CHECKED: {n} serials without a valid OCSP result", n=sum(e + u for _n, e, u in errs))
               + f"\n{bar}{end}")
-        for n, k in errs:
-            print(f"  {n}: " + _("{k} serials with error", k=k))
-        print(f"\n{bold}" + _("Run crl-ocsp-check again with --resume (same command, same --out-dir) to retry them.")
+        for n, e, u in errs:
+            print(f"  {n}: " + _("{e} connection errors, {u} not yet tested (new in the CRL or run interrupted)", e=e, u=u))
+        print(f"\n{bold}" + _("Run crl-ocsp-check again with --resume (same command, same --out-dir): only these serials are queried.")
               + f"{end}\n" + _("The results already obtained are kept; the reports are regenerated at the end.") + "\n")
     if any(r["fatal"] for r in results):
         return 2

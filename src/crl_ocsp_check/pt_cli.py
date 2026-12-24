@@ -153,4 +153,11 @@ PT: dict[str, str] = {
     "The results already obtained are kept; the reports are regenerated at the end.": "Os resultados já obtidos são mantidos; os relatórios são regenerados no fim.",
     "OCSP responses whose signature or responder certificate does not validate ({n})": "Respostas OCSP cuja assinatura ou certificado do responder não valida ({n})",
     "Not checked: connection or responder errors ({n})": "Não verificados: erros de ligação ou do responder ({n})",
+    "SERIALS NOT CHECKED": "SERIALS NÃO VERIFICADOS",
+    "These serials have no valid OCSP result: the OCSP request failed (connection or responder errors), or the serial was added to the CRL after the last test, or the run was interrupted. Run crl-ocsp-check again with --resume (same command, same --out-dir): only these serials are queried.": "Estes serials não têm resultado OCSP válido: o pedido OCSP falhou (erros de ligação ou do responder), ou o serial foi acrescentado à CRL depois do último teste, ou a execução foi interrompida. Volta a correr o crl-ocsp-check com --resume (o mesmo comando, o mesmo --out-dir): só estes serials são consultados.",
+    "Connection errors": "Erros de ligação",
+    "Not yet tested": "Ainda não testados",
+    "⚠ NOT CHECKED: {n} serials without a valid OCSP result": "⚠ NÃO VERIFICADOS: {n} serials sem resultado OCSP válido",
+    "{e} connection errors, {u} not yet tested (new in the CRL or run interrupted)": "{e} erros de ligação, {u} ainda não testados (novos na CRL ou execução interrompida)",
+    "Run crl-ocsp-check again with --resume (same command, same --out-dir): only these serials are queried.": "Volta a correr o crl-ocsp-check com --resume (o mesmo comando, o mesmo --out-dir): só estes serials são consultados.",
 }

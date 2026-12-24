@@ -78,6 +78,6 @@ def test_connection_errors_are_flagged_at_the_end(config, monkeypatch, tmp_path,
     out = tmp_path / "out"
     run(config, out)
     text = capsys.readouterr().out.rstrip()
-    assert "CONNECTION ERRORS" in text.splitlines()[-6] or "CONNECTION ERRORS" in text[-600:]
+    assert "NOT CHECKED" in text[-700:] and "connection errors" in text[-700:]
     assert "--resume" in text.splitlines()[-2] or "--resume" in text[-300:]
-    assert "CONNECTION ERRORS" in (out / "summary.md").read_text()
+    assert "SERIALS NOT CHECKED" in (out / "summary.md").read_text()
