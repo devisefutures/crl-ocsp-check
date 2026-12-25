@@ -114,6 +114,15 @@ The tests build a throw-away CA, CRL and fake OCSP responder locally (no network
 
 Tested with synthetic CAs and with real CAs of large size (over 100,000 revoked serials) and Tor. Not covered by automated tests: RSA-PSS and Ed25519 signatures on real responders, indirect CRLs.
 
+### Backlog (not implemented)
+
+Ideas that may be implemented in the future. They are **not** available today.
+
+- **Re-validation of old results (`--refresh-older-than N`).** Query OCSP again for the serials whose saved result is older than N days (for example `--refresh-older-than 30`), instead of reusing it for ever.
+  - *Advantage:* when following a CA over time, a correction made by the CA (a fixed revocation date, a responder certificate replaced, a `good` answer that became `revoked`) shows up in the next report. Today the report keeps showing the old finding, because a serial already tested is never queried again. Only the old serials are repeated, so it is much cheaper than a full new test.
+- **Re-test serials whose date or reason changed in the CRL.**
+  - *Advantage:* the comparison would no longer use the new CRL against an old OCSP answer, which today can create a false discrepancy or hide a real one.
+
 ## Português
 
 [English](#english) · **Português**
@@ -227,3 +236,12 @@ Os testes criam localmente uma CA, uma CRL e um responder OCSP simulado (sem red
 ### Limitações
 
 Testado com CAs sintéticas e com CAs reais de grande dimensão (mais de 100 000 serials revogados) e com Tor. Sem testes automáticos: assinaturas RSA-PSS e Ed25519 em responders reais, CRLs indiretas.
+
+### Backlog (não implementado)
+
+Ideias que podem ser implementadas no futuro. **Não** estão disponíveis hoje.
+
+- **Revalidação de resultados antigos (`--refresh-older-than N`).** Voltar a consultar o OCSP para os serials cujo resultado gravado tem mais de N dias (por exemplo `--refresh-older-than 30`), em vez de o reutilizar para sempre.
+  - *Vantagem:* ao acompanhar uma CA ao longo do tempo, uma correção feita pela CA (uma data de revogação corrigida, um certificado de responder substituído, uma resposta `good` que passou a `revoked`) aparece no relatório seguinte. Hoje o relatório continua a mostrar a constatação antiga, porque um serial já testado nunca volta a ser consultado. Só se repetem os serials antigos, pelo que é muito mais barato do que um teste completo de novo.
+- **Voltar a testar os serials cuja data ou motivo mudou na CRL.**
+  - *Vantagem:* a comparação deixaria de usar a CRL nova contra uma resposta OCSP antiga, o que hoje pode criar uma discrepância falsa ou esconder uma real.
